@@ -29,6 +29,23 @@ jobs:
           echo "### Build artifacts" >> $GITHUB_STEP_SUMMARY
           ls -lh ../artifacts/ | awk 'NR>1{printf "- `%s` (%s)\n", $NF, $5}' >> $GITHUB_STEP_SUMMARY
 
+      - name: Verify binary revisions before replacing preset
+        run: |
+          set -euo pipefail
+          binaries=(artifacts/codeagent-wrapper-*)
+          if [[ ${#binaries[@]} -ne 6 ]]; then
+            echo "::error::Expected six platform binaries, found ${#binaries[@]}"
+            exit 1
+          fi
+          for binary in "${binaries[@]}"; do
+            info=$(go version -m "$binary")
+            if ! grep -Fq "vcs.revision=$GITHUB_SHA" <<< "$info" || ! grep -Fq 'vcs.modified=false' <<< "$info"; then
+              echo "::error::$binary was not built from a clean checkout of $GITHUB_SHA"
+              exit 1
+            fi
+            echo "$binary: verified $GITHUB_SHA"
+          done
+
       - name: Delete existing preset release
         run: gh release delete preset --yes --cleanup-tag 2>/dev/null || true
         env:
