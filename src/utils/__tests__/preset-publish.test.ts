@@ -63,3 +63,43 @@ it.skipIf(process.platform === 'win32').each(['matching', 'stale', 'unavailable'
     finally { await fs.remove(dir) }
   },
 )
+
+it('uses the shared build script only on main for preset publication', async () => {
+  const build = parse(await fs.readFile(join(root, '.github/workflows/build-binaries.yml'), 'utf8')).jobs.build
+  expect(build.if).toBe("github.ref == 'refs/heads/main'")
+  const cross = build.steps.find((step: { name: string }) => step.name === 'Cross-compile binaries')
+  expect(cross['working-directory']).toBe('codeagent-wrapper')
+  expect(cross.run).toContain('bash build-all.sh ../artifacts')
+})
+
+it.skipIf(process.platform === 'win32')('builds and checksums exactly the six preset targets and stages failed builds separately', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'ccg-cross-'))
+  try {
+    const out = join(dir, 'test output')
+    const names = ['darwin', 'linux', 'windows'].flatMap(os => ['amd64', 'arm64'].map(arch =>
+      'codeagent-wrapper-' + os + '-' + arch + (os === 'windows' ? '.exe' : '')))
+    await fs.writeFile(join(dir, 'go'), `#!/bin/sh
+set -eu
+test "$CGO_ENABLED" = 0
+test "$GOOS" != "$FAIL_PLATFORM" || exit 1
+while [ "$1" != "-o" ]; do shift; done
+printf '%s/%s%s' "$GOOS" "$GOARCH" "$FAIL_PLATFORM" > "$2"
+`, { mode: 0o755 })
+    const run = (fail = '') => spawnSync('bash', [join(root, 'codeagent-wrapper/build-all.sh'), out], {
+      cwd: dir,
+      env: { ...process.env, PATH: dir + delimiter + process.env.PATH, FAIL_PLATFORM: fail },
+      encoding: 'utf8',
+    })
+    expect(run().status).toBe(0)
+    expect(run('linux').status).not.toBe(0)
+    expect((await fs.readdir(out)).sort()).toEqual(['SHA256SUMS', ...names].sort())
+    const lines = (await fs.readFile(join(out, 'SHA256SUMS'), 'utf8')).trim().split('\n')
+    for (const name of names) {
+      const data = await fs.readFile(join(out, name), 'utf8')
+      expect(data).toBe(name.slice('codeagent-wrapper-'.length).replace('.exe', '').replace('-', '/'))
+      expect(lines).toContain(createHash('sha256').update(data).digest('hex') + '  ' + name)
+    }
+    expect(lines).toHaveLength(6)
+  }
+  finally { await fs.remove(dir) }
+})

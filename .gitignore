@@ -7,6 +7,7 @@ dist-wrapper/
 
 # Pre-compiled binaries (hosted on GitHub Release, not tracked in git)
 bin/codeagent-wrapper-*
+bin/SHA256SUMS
 node_modules/
 
 # Python

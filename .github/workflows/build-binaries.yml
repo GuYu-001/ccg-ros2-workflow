@@ -19,32 +19,13 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          go-version: '1.27.x'
+          cache: false
 
       - name: Cross-compile binaries
         working-directory: codeagent-wrapper
         run: |
-          set -e
-          mkdir -p ../artifacts
-
-          declare -a targets=(
-            "darwin:amd64:"
-            "darwin:arm64:"
-            "linux:amd64:"
-            "linux:arm64:"
-            "windows:amd64:.exe"
-            "windows:arm64:.exe"
-          )
-
-          for target in "${targets[@]}"; do
-            IFS=':' read -r os arch ext <<< "$target"
-            output="codeagent-wrapper-${os}-${arch}${ext}"
-            echo "::group::Building ${output}"
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -ldflags="-s -w" -o "../artifacts/${output}" .
-            echo "::endgroup::"
-          done
-
-          (cd ../artifacts && sha256sum codeagent-wrapper-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+          bash build-all.sh ../artifacts
           echo "### Build artifacts" >> $GITHUB_STEP_SUMMARY
           ls -lh ../artifacts/ | awk 'NR>1{printf "- `%s` (%s)\n", $NF, $5}' >> $GITHUB_STEP_SUMMARY
 
