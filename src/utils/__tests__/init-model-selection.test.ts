@@ -182,6 +182,7 @@ describe('CLI install options', () => {
     await init({ installDir: unattended.installDir })
     const servers = mocks.installMcp.mock.calls.map(([name]) => name)
     expect(servers.includes('context7')).toBe(selectedTools.includes('context7'))
+    expect(mocks.install.mock.calls[0][3].plannedMcpServers.includes('context7')).toBe(selectedTools.includes('context7'))
   })
 })
 

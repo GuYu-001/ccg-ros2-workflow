@@ -27,12 +27,12 @@ color: magenta
 
 ### 步骤 2：检索现有包（如有需要）
 
-如果项目已有节点或消息定义，使用 ace-tool 检索：
+如果项目已有节点或消息定义，结合 `package.xml`、`colcon list` 和 `{{MCP_SEARCH_TOOL}}` 检索：
 
 ```
 {{MCP_SEARCH_TOOL}} {
   "project_root_path": "{{项目路径}}",
-  "query": "ROS2 节点、Topic 订阅、消息类型、launch 文件"
+  "{{MCP_SEARCH_PARAM}}": "ROS2 节点、Topic 订阅、消息类型、launch 文件"
 }
 ```
 

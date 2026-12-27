@@ -1,16 +1,18 @@
 import ansis from 'ansis'
 import inquirer from 'inquirer'
+import { readCcgConfig, writeCcgConfig } from '../utils/config'
 import { i18n } from '../i18n'
 import fs from 'fs-extra'
 import { homedir } from 'node:os'
 import { join } from 'pathe'
-import { installAceTool, installAceToolRs, installContextWeaver, installFastContext, installMcpServer, removeFastContextPrompt, syncMcpToCodex, syncMcpToGemini, uninstallAceTool, uninstallContextWeaver, uninstallFastContext, uninstallMcpServer, writeFastContextPrompt } from '../utils/installer'
+import { installAceTool, installAceToolRs, installContextWeaver, installFastContext, installMcpServer, refreshMcpDependentFiles, removeFastContextPrompt, syncMcpToCodex, syncMcpToGemini, uninstallAceTool, uninstallContextWeaver, uninstallFastContext, uninstallMcpServer, writeFastContextPrompt } from '../utils/installer'
 
 /**
- * Sync MCP mirrors to Codex & Gemini after any install/uninstall.
- * Silent on success — only logs failures.
+ * Sync MCP mirrors to Codex & Gemini after any install/uninstall, then
+ * re-render the installed CCG files that name MCP tools, so they follow the
+ * new server list without a full `ccg update`.
  */
-async function syncMcpMirrors(): Promise<void> {
+async function syncMcpMirrors(provider?: string): Promise<void> {
   const [codex, gemini] = await Promise.all([syncMcpToCodex(), syncMcpToGemini()])
   const synced: string[] = []
   if (codex.success && codex.synced.length > 0) synced.push(`Codex(${codex.synced.join(',')})`)
@@ -20,6 +22,15 @@ async function syncMcpMirrors(): Promise<void> {
   }
   if (!codex.success) console.log(ansis.yellow(`⚠ Codex 同步失败: ${codex.message}`))
   if (!gemini.success) console.log(ansis.yellow(`⚠ Gemini 同步失败: ${gemini.message}`))
+
+  const config = await readCcgConfig()
+  if (provider && config) {
+    config.mcp = { ...config.mcp, provider }
+    await writeCcgConfig(config)
+  }
+  const { refreshed, errors } = await refreshMcpDependentFiles({ config })
+  if (refreshed.length > 0) console.log(ansis.green(`✓ 已按当前 MCP 列表更新 CCG 文件: ${refreshed.join(', ')}`))
+  for (const error of errors) console.log(ansis.yellow(`⚠ 未能更新 ${error}（可运行 npx ccg-ros2-workflow update）`))
 }
 
 /**
@@ -117,7 +128,7 @@ async function handleInstallAceTool(isRs: boolean): Promise<void> {
   console.log()
   if (result.success) {
     console.log(ansis.green(`✓ ${toolName} MCP 配置成功！`))
-    await syncMcpMirrors()
+    await syncMcpMirrors(toolName)
     console.log(ansis.gray(`  重启 Claude Code CLI 使配置生效`))
   }
   else {
@@ -149,7 +160,7 @@ async function handleInstallContextWeaver(): Promise<void> {
   console.log()
   if (result.success) {
     console.log(ansis.green('✓ ContextWeaver MCP 配置成功！'))
-    await syncMcpMirrors()
+    await syncMcpMirrors('contextweaver')
     console.log(ansis.gray('  重启 Claude Code CLI 使配置生效'))
   }
   else {
@@ -190,7 +201,7 @@ async function handleInstallFastContext(): Promise<void> {
     await writeFastContextPrompt()
     console.log(ansis.green('✓ fast-context MCP 配置成功！'))
     console.log(ansis.green('✓ 搜索提示词已写入 ~/.claude/rules/ + ~/.codex/AGENTS.md + ~/.gemini/GEMINI.md'))
-    await syncMcpMirrors()
+    await syncMcpMirrors('fast-context')
     console.log(ansis.gray('  重启 Claude Code CLI 使配置生效'))
   }
   else {

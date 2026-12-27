@@ -1021,6 +1021,15 @@ export async function init(options: InitOptions = {}): Promise<void> {
       routing,
       liteMode,
       mcpProvider,
+      // MCP servers this run installs below, after the templates are written.
+      plannedMcpServers: [
+        ...(aceToolToken ? ['ace-tool'] : []),
+        ...(wantFastContext ? ['fast-context'] : []),
+        ...(contextWeaverApiKey ? ['contextweaver'] : []),
+        ...(!options.skipMcp && wantContext7 ? ['context7'] : []),
+        ...(wantGrokSearch && (tavilyKey || firecrawlKey || grokApiUrl || grokApiKey) ? ['grok-search'] : []),
+        ...(wantCodeGraph ? ['codegraph'] : []),
+      ],
       skipImpeccable,
       skillsProfile,
       skillsMode: selectedSkillsMode,
@@ -1038,10 +1047,12 @@ export async function init(options: InitOptions = {}): Promise<void> {
     // Install selected MCP tools (multiple can be installed)
     spinner.succeed(ansis.green(i18n.t('init:installSuccess')))
 
+    let mcpInstallFailed = false
     // ace-tool
     if (aceToolToken) {
       spinner.text = i18n.t('init:aceTool.installing')
       const aceResult = await installAceTool({ baseUrl: aceToolBaseUrl, token: aceToolToken })
+      if (!aceResult.success) mcpInstallFailed = true
       if (aceResult.success) {
         console.log(`    ${ansis.green('✓')} ace-tool MCP ${ansis.gray(`→ ${aceResult.configPath}`)}`)
       }
@@ -1056,6 +1067,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
         apiKey: fastContextApiKey || undefined,
         includeSnippets: fastContextIncludeSnippets,
       })
+      if (!fcResult.success) mcpInstallFailed = true
       if (fcResult.success) {
         console.log(`    ${ansis.green('✓')} fast-context MCP ${ansis.gray(`→ ${fcResult.configPath}`)}`)
         // Write search guidance — auxiliary mode if ace-tool is primary
@@ -1071,6 +1083,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
     if (contextWeaverApiKey) {
       spinner.text = i18n.t('init:mcp.cwConfiguring')
       const cwResult = await installContextWeaver({ siliconflowApiKey: contextWeaverApiKey })
+      if (!cwResult.success) mcpInstallFailed = true
       if (cwResult.success) {
         console.log(`    ${ansis.green('✓')} ContextWeaver MCP ${ansis.gray(`→ ${cwResult.configPath}`)}`)
       }
@@ -1153,6 +1166,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
         grokApiKey: grokApiKey || undefined,
       })
 
+      if (!grokResult.success) mcpInstallFailed = true
       if (grokResult.success) {
         // Write global prompt to ~/.claude/rules/ccg-grok-search.md
         await appendGrokSearchPrompt()
@@ -1174,6 +1188,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
         'npx',
         ['-y', '@colbymchenry/codegraph@latest', 'serve', '--mcp'],
       )
+      if (!cgResult.success) mcpInstallFailed = true
       if (cgResult.success) {
         console.log()
         console.log(`    ${ansis.green('✓')} CodeGraph MCP ${ansis.gray('→ ~/.claude.json')}`)
@@ -1190,6 +1205,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
         'npx',
         ['-y', '@upstash/context7-mcp@latest'],
       )
+      if (!context7Result.success) mcpInstallFailed = true
       if (context7Result.success) {
         console.log()
         console.log(`    ${ansis.green('✓')} context7 MCP ${ansis.gray('→ ~/.claude.json')}`)
@@ -1199,6 +1215,11 @@ export async function init(options: InitOptions = {}): Promise<void> {
         console.log(`    ${ansis.yellow('⚠')} context7 MCP install failed`)
         console.log(ansis.gray(`      ${context7Result.message}`))
       }
+    }
+    if (mcpInstallFailed) {
+      const { refreshMcpDependentFiles } = await import('../utils/installer')
+      const { errors } = await refreshMcpDependentFiles({ installDir, config })
+      for (const error of errors) console.warn(error)
     }
     if (!options.skipMcp) {
       // Sync MCP servers to Codex (~/.codex/config.toml)
