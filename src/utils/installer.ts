@@ -2,6 +2,7 @@ import type { InstallResult } from '../types'
 import { codexHookReviewNotice, codexHookTrustedNotice } from '../i18n'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { verifyDownload } from './binary-checksum'
 import ansis from 'ansis'
 import fs from 'fs-extra'
 import { basename, join } from 'pathe'
@@ -120,7 +121,7 @@ const BINARY_SOURCES = [
 ]
 
 /**
- * Download binary from a single URL with retry.
+ * Download a non-executable staging file from a single URL with retry.
  * Uses curl for proxy support (reads HTTPS_PROXY / ALL_PROXY env vars automatically).
  * Falls back to Node.js fetch if curl is unavailable.
  */
@@ -136,20 +137,13 @@ async function downloadFromUrl(url: string, destPath: string, timeoutMs: number,
         { stdio: 'pipe', timeout: timeoutMs + 5000 },
       )
 
-      if (process.platform !== 'win32') {
-        await fs.chmod(destPath, 0o755)
-      }
       return true
     }
     catch {
       // curl failed — try Node.js fetch as fallback (no proxy support)
       try {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), timeoutMs)
-
-        const response = await fetch(url, { redirect: 'follow', signal: controller.signal })
+        const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) })
         if (!response.ok) {
-          clearTimeout(timer)
           if (attempt < maxAttempts) {
             await new Promise(resolve => setTimeout(resolve, attempt * 2000))
             continue
@@ -158,12 +152,8 @@ async function downloadFromUrl(url: string, destPath: string, timeoutMs: number,
         }
 
         const buffer = Buffer.from(await response.arrayBuffer())
-        clearTimeout(timer)
 
         await fs.writeFile(destPath, buffer)
-        if (process.platform !== 'win32') {
-          await fs.chmod(destPath, 0o755)
-        }
         return true
       }
       catch {
@@ -186,7 +176,11 @@ async function downloadBinaryFromRelease(binaryName: string, destPath: string): 
   for (const source of BINARY_SOURCES) {
     const url = `${source.url}/${binaryName}`
     const ok = await downloadFromUrl(url, destPath, source.timeoutMs)
-    if (ok) return true
+    if (ok) {
+      await verifyDownload(source.url, binaryName, destPath)
+      if (process.platform !== 'win32') await fs.chmod(destPath, 0o755)
+      return true
+    }
   }
   return false
 }
@@ -825,8 +819,8 @@ export function showBinaryDownloadWarning(binDir: string): void {
 
   console.log()
   console.log(ansis.red.bold(`  ╔════════════════════════════════════════════════════════════╗`))
-  console.log(ansis.red.bold(`  ║  ⚠  codeagent-wrapper 下载失败                            ║`))
-  console.log(ansis.red.bold(`  ║     Binary download failed (network issue)                 ║`))
+  console.log(ansis.red.bold(`  ║  ⚠  codeagent-wrapper 下载或验证失败                      ║`))
+  console.log(ansis.red.bold(`  ║     Binary download or verification failed                 ║`))
   console.log(ansis.red.bold(`  ╚════════════════════════════════════════════════════════════╝`))
   console.log()
   console.log(ansis.yellow(`  多模型协作命令 (/ccg:workflow, /ccg:plan 等) 需要此文件才能工作。`))
@@ -838,7 +832,7 @@ export function showBinaryDownloadWarning(binDir: string): void {
   console.log(ansis.cyan(`       ${releaseUrl}`))
   console.log(ansis.gray(`       → 找到 ${ansis.white(binaryFileName)} 并下载`))
   console.log()
-  console.log(ansis.white(`    2. 放到 / Place at:`))
+  console.log(ansis.white(`    2. 对照 SHA256SUMS 校验后放到 / Verify against SHA256SUMS before placing at:`))
   const displayPath = process.platform === 'win32'
     ? `${binDir.replace(/\//g, '\\')}\\${destFileName}`
     : `${binDir}/${destFileName}`
@@ -907,20 +901,21 @@ async function installBinaryFile(ctx: InstallContext): Promise<void> {
         ctx.result.errors.push('Binary verification failed: could not read codeagent-wrapper version')
         return
       }
-      await fs.rename(staged, destBinary)
       ctx.result.binaryVersion = actual
       if (actual === EXPECTED_BINARY_VERSION) {
+        await fs.rename(staged, destBinary)
         ctx.result.binPath = binDir
         ctx.result.binInstalled = true
       }
       else {
         ctx.result.binVersionMismatch = true
+        ctx.result.errors.push(`Refusing codeagent-wrapper ${actual}; expected ${EXPECTED_BINARY_VERSION}`)
       }
     }
     finally { await fs.remove(staged) }
   }
   catch (error) {
-    ctx.result.errors.push(`Failed to install codeagent-wrapper (non-blocking): ${error}`)
+    ctx.result.errors.push(`Failed to install codeagent-wrapper: ${error}`)
   }
 }
 

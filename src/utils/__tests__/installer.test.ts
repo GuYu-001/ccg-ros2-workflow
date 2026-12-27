@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -12,10 +13,18 @@ const fixture = vi.hoisted(() => ({
   simulatedPlatform: false,
   failDownloads: false,
   versionOverride: '',
+  badChecksum: false,
+  stagedProbes: 0,
 }))
 vi.mock('node:child_process', async (original) => {
   const actual = await original<typeof import('node:child_process')>()
-  return { ...actual, execFileSync: vi.fn((file: string, args: string[], options?: import('node:child_process').ExecFileSyncOptions) => {
+  return { ...actual, execFile: vi.fn((file, args, _options, cb) => {
+    if (file !== 'curl' || args.at(-1) !== 'https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset/SHA256SUMS')
+      throw new Error('Unexpected checksum URL')
+    const asset = basename(fixture.downloads.at(-1)!.url)
+    const digest = fixture.badChecksum ? '0'.repeat(64) : createHash('sha256').update(readFileSync(fixture.asset)).digest('hex')
+    cb(null, `${digest}  ${asset}\n`)
+  }), execFileSync: vi.fn((file: string, args: string[], options?: import('node:child_process').ExecFileSyncOptions) => {
     if (file === 'curl') {
       const destination = args[args.indexOf('-o') + 1]
       const url = args.at(-1)!
@@ -28,6 +37,7 @@ vi.mock('node:child_process', async (original) => {
       copyFileSync(fixture.asset, destination)
       return Buffer.alloc(0)
     }
+    if (basename(file).startsWith('.ccg-') && args[0] === '--version') fixture.stagedProbes++
     if ((fixture.simulatedPlatform || fixture.versionOverride) && args[0] === '--version') {
       return `codeagent-wrapper version ${fixture.versionOverride || '5.16.1'}\n`
     }
@@ -507,16 +517,35 @@ describe('installWorkflows — binary installation', () => {
     finally { fixture.versionOverride = '' }
   })
 
-  it('warns without failing the installation if the preset release lags behind the npm package', async () => {
+  it('does not execute a checksum mismatch and preserves the installed file', async () => {
+    const directory = join(tmpDir, 'bad-checksum')
+    const bin = join(directory, 'bin')
+    const name = process.platform === 'win32' ? 'codeagent-wrapper.exe' : 'codeagent-wrapper'
+    const old = '#!/bin/sh\necho "codeagent-wrapper version 5.15.0"\n'
+    await fs.outputFile(join(bin, name), old, { mode: 0o755 })
+    const before = fixture.stagedProbes
+    fixture.badChecksum = true
+    try {
+      const result = await installWorkflows(['go'], directory, true, { mcpProvider: 'skip' })
+      expect(result.success).toBe(false)
+      expect(result.errors.join(' ')).toContain('SHA-256 mismatch')
+      expect(fixture.stagedProbes).toBe(before)
+      expect(await fs.readFile(join(bin, name), 'utf8')).toBe(old)
+      expect(await fs.readdir(bin)).toEqual([name])
+    }
+    finally { fixture.badChecksum = false }
+  })
+
+  it('refuses to install a stale preset in place of the expected version', async () => {
     fixture.versionOverride = '5.15.0'
     try {
       const result = await installWorkflows(['go'], join(tmpDir, 'stale-preset'), true, { mcpProvider: 'skip' })
-      expect(result.success).toBe(true)
+      expect(result.success).toBe(false)
       expect(result.binInstalled).not.toBe(true)
       expect(result.binVersionMismatch).toBe(true)
       expect(result.binaryVersion).toBe('5.15.0')
       const binaryName = process.platform === 'win32' ? 'codeagent-wrapper.exe' : 'codeagent-wrapper'
-      expect(await fs.readFile(join(tmpDir, 'stale-preset/bin', binaryName))).toEqual(await fs.readFile(fixture.asset))
+      expect(await fs.pathExists(join(tmpDir, 'stale-preset/bin', binaryName))).toBe(false)
     }
     finally { fixture.versionOverride = '' }
   })

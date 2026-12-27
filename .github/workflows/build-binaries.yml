@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +44,7 @@ jobs:
             echo "::endgroup::"
           done
 
+          (cd ../artifacts && sha256sum codeagent-wrapper-* > SHA256SUMS && sha256sum -c SHA256SUMS)
           echo "### Build artifacts" >> $GITHUB_STEP_SUMMARY
           ls -lh ../artifacts/ | awk 'NR>1{printf "- `%s` (%s)\n", $NF, $5}' >> $GITHUB_STEP_SUMMARY
 
@@ -58,6 +60,7 @@ jobs:
           name: "Pre-built Binaries (codeagent-wrapper)"
           body: |
             Pre-compiled `codeagent-wrapper` binaries for all supported platforms.
+            SHA256SUMS covers all six executables.
             Automatically downloaded during `npx ccg-ros2-workflow` installation.
 
             | File | Platform | Architecture |
