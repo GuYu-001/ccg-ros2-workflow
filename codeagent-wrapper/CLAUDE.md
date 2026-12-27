@@ -2,8 +2,8 @@
 
 > [根目录](../CLAUDE.md) > **codeagent-wrapper**
 
-**Last Updated**: 2026-08-29
-**Binary Version**: v5.16.1
+**Last Updated**: 2026-12-27
+**Binary Version**: v5.17.0-ros2.1
 **Go Version**: 1.21+（`go.mod:1`）
 
 ---
@@ -25,10 +25,10 @@
 
 ```bash
 # 单任务模式（新会话）
-codeagent-wrapper [--backend <codex|gemini|claude>] "任务文本" [工作目录]
+codeagent-wrapper [--backend <codex|antigravity|claude|gemini|grok|kimi|opencode>] "任务文本" [工作目录]
 
 # stdin 模式（处理含换行/特殊字符的任务）
-codeagent-wrapper [--backend <codex|gemini|claude>] - [工作目录] <<'EOF'
+codeagent-wrapper [--backend <codex|antigravity|claude|gemini|grok|kimi|opencode>] - [工作目录] <<'EOF'
 任务文本
 EOF
 
@@ -48,14 +48,17 @@ codeagent-wrapper --cleanup
 
 | Flag | 说明 | 默认值 |
 |------|------|--------|
-| `--backend <name>` | 指定后端：`codex`、`gemini`、`claude` | `codex` |
+| `--backend <name>` | 选择已注册的七个后端之一 | `codex` |
+| `--model <backend=id>` | 为指定后端设置具体型号，可重复 | 后端默认 |
+| `--effort <backend=level>` | 普通任务推理强度 | 后端默认 |
+| `--review-effort <backend=level>` | 加载 `reviewer.md` 时优先使用 | 跟随普通任务 |
 | `--gemini-model <name>` | Gemini 型号（仅 gemini 后端有效） | 空（后端默认） |
 | `--progress` | 向 stderr 输出紧凑进度行 | 关 |
 | `--with-mcp` | 让子代理加载 MCP servers。默认跳过：grok/kimi 走影子 HOME（v3.3.0），codex 注入 `-c mcp_servers={}`、gemini 注入哨兵 allowlist（v5.15.0）。⚠ **见下方「谁必须开这个 flag」** | 关 |
 | `--lite` / `-L` | 精简模式：关闭 Web UI，加快响应 | 关 |
 | `--parallel` | 并行模式，从 stdin 读取多任务配置 | — |
 | `--full-output` | 并行模式输出完整消息（传统模式） | 关（默认摘要） |
-| `--skip-permissions` | 跳过权限提示（claude 后端） | 关 |
+| `--skip-permissions` | 兼容旧参数，agy 不接收此开关 | 关 |
 | `--version` / `-v` | 打印版本 | — |
 | `--help` / `-h` | 打印帮助 | — |
 | `--cleanup` | 清理过期日志文件 | — |
@@ -265,7 +268,7 @@ id: task-b
 ```bash
 cd codeagent-wrapper
 go build -o codeagent-wrapper .         # 当前平台
-go test ./...                            # 运行所有测试
+CGO_ENABLED=0 go test ./...              # 与发布构建一致
 ```
 
 ### 交叉编译（`build-all.sh`）
@@ -273,7 +276,7 @@ go test ./...                            # 运行所有测试
 ```bash
 cd codeagent-wrapper
 bash build-all.sh
-# 输出到 ../bin/：
+# 默认输出到 ../bin/，可用第一个参数指定目录，同时生成 SHA256SUMS
 #   codeagent-wrapper-darwin-amd64
 #   codeagent-wrapper-darwin-arm64
 #   codeagent-wrapper-linux-amd64
@@ -286,7 +289,7 @@ bash build-all.sh
 
 只有推送到 `main` 且包含 `codeagent-wrapper/` 变更时，`.github/workflows/build-binaries.yml` 才自动运行；功能分支的 push 不会发布。也可用 `workflow_dispatch` 手动触发。该工作流会：
 1. 交叉编译 6 个平台二进制（`CGO_ENABLED=0`、`-ldflags="-s -w"`）
-2. 删除旧 preset 并重建 fork 的 GitHub Release，上传六个资产；不再同步上游 R2
+2. 使用 `build-all.sh` 生成并验证 `SHA256SUMS`。验证通过后在 fork 的 `preset` 上传六个平台的文件与校验清单。
 
 **⛔ 禁止未经确认手动 `gh release upload`**——手动上传会覆盖 CI 产物。推送 main 的 wrapper 变更后，上述 workflow 会自动重建 preset Release。
 
@@ -298,8 +301,8 @@ bash build-all.sh
 
 | 文件 | 位置 | 当前值 |
 |------|------|--------|
-| `codeagent-wrapper/main.go` | `version = "..."` （`main.go:17`） | `5.16.1` |
-| `src/utils/installer.ts` | `EXPECTED_BINARY_VERSION = '...'` | `5.16.1` |
+| `codeagent-wrapper/main.go` | `version = "..."` （`main.go:17`） | `5.17.0-ros2.1` |
+| `src/utils/installer.ts` | `EXPECTED_BINARY_VERSION = '...'` | `5.17.0-ros2.1` |
 
 两边不一致的后果：用户运行 `npx ccg-ros2-workflow update` 时无法触发 binary 重新下载，继续使用旧版 binary。
 

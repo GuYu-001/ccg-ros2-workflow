@@ -17,7 +17,11 @@
 
 </div>
 
-## Choose the skills you use (v3.7.0)
+## Upgrading from 3.7
+
+3.8.0-ros2.1 keeps Claude as orchestrator, Codex for low-level control and Antigravity for upper-layer applications. The installer checks downloads from this fork's `preset` against `SHA256SUMS` before running the wrapper to verify version `5.17.0-ros2.1`. A failed check stops installation and leaves the previous binary in place. For a local test before publication, see the [upgrade guide](./docs/upgrade-3.8-ros2.md).
+
+## Choose the skills you use
 
 Install native skills independently, or select them during the CCG setup wizard. Each selected skill gets a `ccg-` entry; its scripts and references live in a versioned source cache.
 
@@ -127,9 +131,9 @@ Small tasks use compact workflows. ROS2 safety checks apply even to one-line cha
 
 ## Core Features
 
-### Hook Engine — Never Lose Context
+### Session hooks and ROS2 checks
 
-4 JavaScript hooks inject state into every Claude Code session:
+The installer preserves user hooks on shared events and sets timeouts in seconds.
 
 | Hook | Event | What it does |
 |------|-------|-------------|
@@ -138,7 +142,7 @@ Small tasks use compact workflows. ROS2 safety checks apply even to one-line cha
 | `subagent-context.js` | Agent/Bash spawn | Injects spec directly into subagent prompts |
 | `skill-router.js` | Every turn | Auto-injects domain knowledge by keyword |
 
-Context survives compaction. Sub-agents born with spec in their prompt. Zero state loss.
+`subagent-context.js` loads `session-guards.js` for Bash calls when enabled. The installer registers `PostToolUseFailure` for repeated failures only when it detects Claude Code ≥ 2.1.101. All guards are off by default.
 
 ### Task System — Persistent Lifecycle
 
@@ -174,7 +178,7 @@ Domain knowledge includes general engineering and six ROS2 specializations:
 
 ## Commands
 
-### Core (v3.0 default: 13 commands)
+### 12 default commands including the five OpenSpec commands below
 
 | Command | Description |
 |---------|-------------|
@@ -205,7 +209,7 @@ Includes `/ccg:workflow`, `/ccg:plan`, `/ccg:execute`, `/ccg:frontend`, `/ccg:ba
 **Option A — full install (multi-model orchestration + commands + hooks + binary, recommended)**
 
 ```bash
-# Install (interactive 4-step wizard)
+# Install (interactive wizard)
 npx ccg-ros2-workflow
 
 # Or non-interactive with defaults
@@ -216,7 +220,7 @@ Requires **Node.js 20+** and **Claude Code CLI**. Codex CLI, Grok CLI, Kimi Code
 
 The default ROS2 upper-layer backend, Antigravity, requires an `agy` CLI that supports `--output-format stream-json`. When Antigravity is selected, the installer checks `agy --help` and warns if it cannot confirm support. If the flag is missing, run `agy update` and recheck with `npx ccg-ros2-workflow doctor`.
 
-Wrapper 5.16.1 does not forward `--skip-permissions` or `CODEAGENT_SKIP_PERMISSIONS` to agy. To configure permissions for Antigravity, point `CODEAGENT_AGY_SETTINGS` to an agy settings file; your `agy --help` must list `--settings`.
+Wrapper 5.17.0-ros2.1 does not forward `--skip-permissions` or `CODEAGENT_SKIP_PERMISSIONS` to agy. To configure permissions for Antigravity, point `CODEAGENT_AGY_SETTINGS` to an agy settings file; your `agy --help` must list `--settings`.
 
 **Option B — native plugin (skills only, zero dependencies, v3.5.1+)**
 
@@ -235,8 +239,12 @@ Skills are invoked as `/ccg:<skill>`. No npx, no binary. The multi-model command
 
 ```bash
 npx ccg-ros2-workflow                          # Interactive menu
-npx ccg-ros2-workflow init                     # 4-step install wizard
+npx ccg-ros2-workflow init                     # Interactive install wizard
 npx ccg-ros2-workflow update                   # Check for updates and refresh the installation
+npx ccg-ros2-workflow backup create            # Snapshot configuration
+npx ccg-ros2-workflow backup list              # List snapshot IDs
+npx ccg-ros2-workflow backup restore latest    # Preview changes and confirm
+npx ccg-ros2-workflow backup prune --keep 20   # Keep the newest 20 snapshots
 npx ccg-ros2-workflow doctor                   # Environment health check
 npx ccg-ros2-workflow doctor --json            # Machine-readable health report
 npx ccg-ros2-workflow skills list              # Catalog and native selection
@@ -253,17 +261,30 @@ npx ccg-ros2-workflow diagnose-mcp             # Diagnose MCP issues
 ```
 ~/.claude/
 ├── commands/ccg/          # Slash commands
-├── hooks/ccg/             # Hook scripts (5 files)
+├── hooks/ccg/             # Hook scripts (6 files)
 ├── skills/ccg/            # Legacy bundled skills
 ├── skills/ccg-<slug>      # Selected native skill entries
 ├── .ccg-skills/           # Native selection manifest and resource cache
 ├── rules/                 # Auto-trigger rules
 ├── .ccg/
 │   ├── config.toml        # Model routing, MCP, performance
+│   ├── backups/           # Local snapshots retained after uninstall
 │   ├── engine/            # 10 strategy files + model router
 │   └── prompts/           # 54 role prompts across seven model backends
 └── bin/codeagent-wrapper  # Multi-model bridge (Go binary)
 ```
+
+### Reasoning effort by backend
+
+Use the installer or menu to choose a model and supported effort levels for each backend. This `config.toml` example gives Codex a higher effort when loading `reviewer.md`. Omit `model` to use the backend default. Regenerate the templates after manual edits.
+
+```toml
+[routing.models.codex]
+effort = "medium"
+reviewEffort = "high"
+```
+
+Automatic snapshots cover selected configuration files and retain the newest 20. Keep them private because they can contain credentials and shell settings. Restore covers the listed files. Reinstall commands, skills and the wrapper separately.
 
 ### Environment Variables
 
@@ -271,16 +292,21 @@ Set in `~/.claude/settings.json` under `"env"`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `CCG_GUARDS` | off | Comma-separated `ros2`, `long-command`, `wrapper-concurrency`, `repeat-failure`, or `all` |
+| `CCG_GUARD_MODE` | `warn` | `warn` gives feedback, `block` denies matching calls |
+| `CCG_GUARD_MAX_COLCON` | `4` | Threshold for an explicit `colcon build --parallel-workers` count |
 | `CODEX_TIMEOUT` | `7200` | Wrapper timeout (seconds) |
 | `CODEAGENT_POST_MESSAGE_DELAY` | `5` | Post-completion delay |
 | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | unset | Set `1` for parallel Agent Teams |
+
+The `ros2` guard checks for selected device writes, activation commands and duplicate launches. It only detects some command patterns. Hardware operations still require independent safety review and explicit authorization.
 
 ## Update / Uninstall
 
 ```bash
 npx ccg-ros2-workflow@latest update # Update to latest
 npx ccg-ros2-workflow doctor     # Check health after update
-npx ccg-ros2-workflow uninstall  # Clean uninstall
+npx ccg-ros2-workflow uninstall  # Remove workflows and retain snapshots
 ```
 
 ## Credits
@@ -323,4 +349,4 @@ MIT
 
 ---
 
-v3.7.6-ros2.1 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](./CONTRIBUTING.md)
+v3.8.0-ros2.1 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](./CONTRIBUTING.md)

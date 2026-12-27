@@ -2,7 +2,7 @@
 
 > [根目录](../CLAUDE.md) > **templates**
 
-**Last Updated**: 2026-10-21
+**Last Updated**: 2026-12-27
 
 ---
 
@@ -125,7 +125,7 @@
 | `get-current-datetime.md` | `get-current-datetime` | 🕐 执行日期命令并仅返回原始输出（无格式、无说明、无并行） |
 | `team-architect.md` | `team-architect` | 🏗 架构师：扫描代码库，综合多模型分析，输出架构蓝图和文件分配矩阵（v1.8.3+） |
 | `team-qa.md` | `team-qa` | 🧪 QA 工程师：检测测试框架，编写测试，运行全量测试 + lint + typecheck（v1.8.3+） |
-| `team-reviewer.md` | `team-reviewer` | 🔬 代码审查员：综合 Codex/Gemini 审查结果，分级输出 Critical/Warning/Info（v1.8.3+） |
+| `team-reviewer.md` | `team-reviewer` | 🔬 代码审查员：综合上下层模型的审查结果，分级输出 Critical/Warning/Info（v1.8.3+） |
 
 ---
 
@@ -304,11 +304,12 @@
 
 | 占位符 | 默认替换值 | 说明 |
 |--------|-----------|------|
-| `{{FRONTEND_PRIMARY}}` | `gemini` | 上层应用主模型，可配置为 `codex`/`claude` |
+| `{{FRONTEND_PRIMARY}}` | `antigravity` | 上层应用主模型 |
 | `{{BACKEND_PRIMARY}}` | `codex` | 底层控制主模型，可配置为 `gemini`/`claude` |
-| `{{FRONTEND_MODELS}}` | `["gemini"]` | 上层应用模型列表（JSON 数组） |
+| `{{FRONTEND_MODELS}}` | `["antigravity"]` | 上层应用模型列表（JSON 数组） |
 | `{{BACKEND_MODELS}}` | `["codex"]` | 底层控制模型列表（JSON 数组） |
-| `{{REVIEW_MODELS}}` | `["codex","gemini"]` | 审查模型列表（JSON 数组） |
+| `{{REVIEW_MODELS}}` | 取自审查路由 | 审查模型列表（JSON 数组） |
+| `{{MODEL_FLAGS}}` | 按路由生成 | 注入各后端适用的型号、推理强度和审查强度，缺省时留空 |
 | `{{GEMINI_MODEL_FLAG}}` | `--gemini-model gemini-3.1-pro-preview ` | 使用 gemini 时传给 wrapper，否则为空字符串（v2.1.14 修复：安装时替换，不留到运行时） |
 | `{{LITE_MODE_FLAG}}` | `""` | 轻量模式时为 `--lite `，影响 codeagent-wrapper 行为 |
 | `{{MCP_SEARCH_TOOL}}` | `mcp__ace-tool__search_context` | MCP provider 注册表驱动，支持 ace-tool/contextweaver/fast-context/skip |

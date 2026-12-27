@@ -2,7 +2,7 @@
 
 > [根目录](../CLAUDE.md) > **skills-v2**
 
-**Last Updated**: 2026-11-24 (v3.7.6-ros2.1)
+**Last Updated**: 2026-12-27 (v3.8.0-ros2.1)
 
 > ⚠ 本文档主体仍停留在 v2.1.16 架构描述（v3.0 引擎重构后未全量同步）。下方变更记录保留 v3.x 修复轨迹，完整历史见 [CHANGELOG.md](./CHANGELOG.md)。
 
@@ -11,6 +11,12 @@
 ## 变更记录 (Changelog)
 
 > 完整变更历史请查看 [CHANGELOG.md](./CHANGELOG.md)
+
+### 2026-12-27 (v3.8.0-ros2.1，本地集成)
+
+- 保留上层 Antigravity、底层 Codex 和 Claude 编排。包装器 `5.17.0-ros2.1` 支持按后端配置型号、推理与审查强度，不向 agy 转发跳过权限开关。
+- 新增配置快照、MCP 条件模板、可选 ROS2 护栏和强制下载校验。安装和卸载保留 Codex 个人规则。
+- 本地验证与发布顺序见[升级指南](./docs/upgrade-3.8-ros2.md)。推送和发布前请先确认目标版本和六个平台的 `SHA256SUMS`。
 
 ### 2026-11-24 (v3.7.6-ros2.1)
 - `update` 可直接从 CLI 调用；`init` 支持路由参数，非交互重装保留界面语言，向导确认后刷新注入配置的模板并按选择安装 context7。
@@ -369,7 +375,7 @@
 |--------|------|------|
 | TypeScript CLI 源码 | [src/CLAUDE.md](./src/CLAUDE.md) | CLI 主入口、命令实现、安装器、i18n、工具链 |
 | 模板文件 | [templates/CLAUDE.md](./templates/CLAUDE.md) | 斜杠命令、提示词、子智能体、技能、规则模板 |
-| codeagent-wrapper | [codeagent-wrapper/CLAUDE.md](./codeagent-wrapper/CLAUDE.md) | Go 二进制包装器，多模型调用桥接，v5.16.1 |
+| codeagent-wrapper | [codeagent-wrapper/CLAUDE.md](./codeagent-wrapper/CLAUDE.md) | Go 二进制包装器，多模型调用桥接，v5.17.0-ros2.1 |
 
 ---
 
@@ -398,11 +404,11 @@ npx ccg-ros2-workflow
 ### codeagent-wrapper 入口
 
 - **主入口**：`codeagent-wrapper/main.go`
-- **当前版本**：v5.16.1
+- **当前版本**：v5.17.0-ros2.1
 - **Antigravity 权限**：`--skip-permissions` 和 `CODEAGENT_SKIP_PERMISSIONS` 暂不传给 agy。用 `CODEAGENT_AGY_SETTINGS` 指向 agy 设置文件（`agy --help` 须列出 `--settings`）。
 - **调用语法**：
   ```bash
-  codeagent-wrapper --backend <codex|gemini|claude> - [工作目录] <<'EOF'
+  codeagent-wrapper --backend <codex|antigravity|claude|gemini|grok|kimi|opencode> - [工作目录] <<'EOF'
   <任务内容>
   EOF
   ```
@@ -697,7 +703,7 @@ graph TD
     Init --> Agents["~/.claude/agents/ccg/<br/>7 个子智能体"]
     Init --> Skills["~/.claude/skills/ccg/<br/>100+ 技能文件"]
     Init --> Prompts["~/.claude/.ccg/prompts/<br/>19 个专家提示词"]
-    Init --> Binary["~/.claude/bin/<br/>codeagent-wrapper v5.16.1"]
+    Init --> Binary["~/.claude/bin/<br/>codeagent-wrapper v5.17.0-ros2.1"]
     Init --> MCP["~/.claude.json<br/>MCP 配置（可选）"]
 
     User2["Claude Code 用户"] --> SlashCmd["/ccg:workflow<br/>/ccg:frontend<br/>..."]

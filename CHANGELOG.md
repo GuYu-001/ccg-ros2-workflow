@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.8.0-ros2.1] - Unreleased
+
+The following changes were integrated locally on 2026-12-27. The intermediate version numbers below identify development stages.
+
+### Reliability and compatibility
+
+- Add opt-in session guards for ROS2 launches, explicit colcon worker counts, selected device operations, long commands, concurrent wrappers and repeated failures. Guard warnings are off by default and do not grant permission to operate hardware.
+- Gate `PostToolUseFailure` by the detected Claude Code version. Preserve user hook groups, handle paths with spaces and retain personal rules outside the managed Codex `AGENTS.md` block.
+- Apply reviewer roles in OpenSpec review calls. Test template links, command references, PowerShell comments and batch file handling.
+- Keep npm and Node 20 support. Test Node 20, 22, 24 and 26, with a separate check that the packed CLI loads on 20.0.0. Pin Ora 8.2.0 for early Node 20 compatibility.
+- Use the same staged six-platform build and SHA-256 checks for local and CI releases. The release workflow targets Go 1.27.x and CI also tests the Go 1.21 minimum.
+
+### Model routing and configuration (3.8.0-ros2.0)
+
+- Adapt wrapper 5.17.0 as `5.17.0-ros2.1`. Support per-backend models, effort levels and reviewer effort, including parallel tasks. Never forward permission bypass flags to Antigravity.
+- Render commands against configured MCP servers. Use local ROS2 search instructions when services are absent and preserve manual edits during MCP-only refreshes.
+- Add automatic configuration snapshots with CLI and menu controls for listing, creating, restoring and pruning backups. The newest 20 are retained by default.
+
+### Installer fixes (3.7.6-ros2.2)
+
+- Fix parallel tasks in quoted heredocs, move hook timeouts to seconds, deduplicate registrations and restrict Git operations to the intended files.
+- Verify downloads against this fork's `preset/SHA256SUMS` before executing them or replacing an installed wrapper. Validate the wrapper version before npm publication.
+- Expose ROS2 skills through the marketplace manifest and sync CodeGraph settings to supported clients.
+
+See the [ROS2 upgrade and verification guide](./docs/upgrade-3.8-ros2.md).
+
 ## [3.7.6-ros2.1] - 2026-11-24
 
 - Run `ccg-ros2-workflow update` directly. The new installer prints progress and warnings as they happen; on failure, the updater restores backed-up directories only after confirming the installer and its children have exited. If it cannot confirm they have stopped, it keeps the backups and asks you to retry later.

@@ -32,10 +32,13 @@ jobs:
 
       - run: npm ci
 
-      - name: Build docs
-        run: npm run docs:build
-
       - uses: actions/configure-pages@v4
+        id: pages
+
+      - name: Build docs
+        env:
+          DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: npm run docs:build -- --base "${DOCS_BASE_PATH%/}/"
 
       - uses: actions/upload-pages-artifact@v3
         with:

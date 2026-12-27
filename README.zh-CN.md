@@ -17,7 +17,11 @@
 
 </div>
 
-## 只安装需要的 Skills（v3.7.0）
+## 从 3.7 升级
+
+3.8.0-ros2.1 继续使用 Claude 编排、Codex 底层控制和 Antigravity 上层应用。安装器从本仓库的 `preset` 下载包装器，先用 `SHA256SUMS` 校验，再检查版本 `5.17.0-ros2.1`。校验失败会终止安装，保留原包装器。发布前请按[本地验证与升级指南](./docs/upgrade-3.8-ros2.md)试用源码。
+
+## 只安装需要的 Skills
 
 Skills 可以独立安装，也可以在 CCG 初始化向导里选择。每个选中的技能都有一个 `ccg-` 原生入口，脚本和参考资料保存在版本化源码缓存里。
 
@@ -127,9 +131,9 @@ ROS2 软件质量门在硬件隔离或仿真配置下执行 `colcon build`、`co
 
 ## 核心能力
 
-### Hook 引擎 — 永不丢失上下文
+### 会话 Hook 与 ROS2 检查
 
-4 个 JavaScript Hook 为每个 Claude Code 会话注入状态：
+安装器保留同一事件下的用户 Hook，并按秒设置各处理器的超时。
 
 | Hook | 触发时机 | 作用 |
 |------|---------|------|
@@ -138,7 +142,7 @@ ROS2 软件质量门在硬件隔离或仿真配置下执行 `colcon build`、`co
 | `subagent-context.js` | Agent/Bash 调用 | 将 spec 直接注入子 agent 的 prompt |
 | `skill-router.js` | 每轮用户消息 | 按关键词自动注入域知识 |
 
-上下文在压缩后自动恢复。子 agent 出生即带 spec。零状态丢失。
+`session-guards.js` 由 `subagent-context.js` 在 Bash 调用前按需加载。只有检测到 Claude Code ≥ 2.1.101 才会额外注册 `PostToolUseFailure` 来记录重复失败。所有护栏默认关闭。
 
 ### 任务系统 — 持久化生命周期
 
@@ -174,7 +178,7 @@ ROS2 代码变更还须执行上述共用软件与部署质量门。Codex 工作
 
 ## 命令
 
-### 核心命令（v3.0 默认安装 13 个）
+### 默认安装的 12 个命令（含下方 5 个 OpenSpec 命令）
 
 | 命令 | 说明 |
 |------|------|
@@ -205,7 +209,7 @@ ROS2 代码变更还须执行上述共用软件与部署质量门。Codex 工作
 **方式 A：完整安装（多模型编排 + 命令 + hooks + binary，推荐）**
 
 ```bash
-# 安装（交互式 4 步向导）
+# 安装（交互式向导）
 npx ccg-ros2-workflow
 
 # 或非交互式使用默认配置
@@ -216,7 +220,7 @@ npx ccg-ros2-workflow init --skip-prompt
 
 默认 ROS2 上层应用后端 Antigravity 需要 `agy` 支持 `--output-format stream-json`。选择 Antigravity 时，安装器会检查 `agy --help`，无法确认支持时会给出提示。若缺少该选项，请运行 `agy update`，然后用 `npx ccg-ros2-workflow doctor` 复查。
 
-wrapper 5.16.1 不会把 `--skip-permissions` 或 `CODEAGENT_SKIP_PERMISSIONS` 传给 agy。要配置 Antigravity 的权限，请用 `CODEAGENT_AGY_SETTINGS` 指向 agy 的设置文件，并确认 `agy --help` 列出了 `--settings`。
+wrapper 5.17.0-ros2.1 不会把 `--skip-permissions` 或 `CODEAGENT_SKIP_PERMISSIONS` 传给 agy。要配置 Antigravity 的权限，请用 `CODEAGENT_AGY_SETTINGS` 指向 agy 的设置文件，并确认 `agy --help` 列出了 `--settings`。
 
 **方式 B：原生插件（仅技能，零依赖，v3.5.1+）**
 
@@ -235,8 +239,12 @@ claude plugin install ccg@ccg
 
 ```bash
 npx ccg-ros2-workflow                          # 交互式菜单
-npx ccg-ros2-workflow init                     # 4 步安装向导
+npx ccg-ros2-workflow init                     # 交互式安装向导
 npx ccg-ros2-workflow update                   # 检查更新并刷新已安装的工作流
+npx ccg-ros2-workflow backup create            # 创建配置快照
+npx ccg-ros2-workflow backup list              # 列出快照和标识
+npx ccg-ros2-workflow backup restore latest    # 预览并确认恢复
+npx ccg-ros2-workflow backup prune --keep 20   # 保留最近 20 份
 npx ccg-ros2-workflow doctor                   # 环境健康检查
 npx ccg-ros2-workflow doctor --json            # 机器可读的诊断报告
 npx ccg-ros2-workflow skills list              # 查看目录与原生选择
@@ -253,17 +261,30 @@ npx ccg-ros2-workflow diagnose-mcp             # 诊断 MCP 问题
 ```
 ~/.claude/
 ├── commands/ccg/          # 斜杠命令
-├── hooks/ccg/             # Hook 脚本（5 个文件）
+├── hooks/ccg/             # Hook 脚本（6 个脚本）
 ├── skills/ccg/            # 兼容模式的全量技能
 ├── skills/ccg-<slug>      # 已选择的原生技能入口
 ├── .ccg-skills/           # 原生选择清单与资源缓存
 ├── rules/                 # 自动触发规则
 ├── .ccg/
 │   ├── config.toml        # 模型路由、MCP、性能配置
+│   ├── backups/           # 本地配置快照，卸载后保留
 │   ├── engine/            # 10 个策略文件 + 模型路由器
 │   └── prompts/           # 七个模型后端的 54 个角色提示词
 └── bin/codeagent-wrapper  # 多模型桥接（Go 二进制）
 ```
+
+### 按后端配置推理强度
+
+在安装向导或菜单中为每个后端选择可用的型号和强度。下面的 `config.toml` 示例让 Codex 在加载 `reviewer.md` 时使用更高的审查强度。省略 `model` 可沿用后端默认型号。手动编辑后需重新生成相关模板。
+
+```toml
+[routing.models.codex]
+effort = "medium"
+reviewEffort = "high"
+```
+
+配置变更前会自动保存快照，默认保留 20 份。快照可能含密钥和 shell 配置，请勿分享。恢复只处理清单内的文件。命令、技能目录与包装器需要重新安装。
 
 ### 环境变量
 
@@ -271,16 +292,21 @@ npx ccg-ros2-workflow diagnose-mcp             # 诊断 MCP 问题
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
+| `CCG_GUARDS` | 关闭 | 用逗号组合 `ros2`、`long-command`、`wrapper-concurrency`、`repeat-failure`，或用 `all` |
+| `CCG_GUARD_MODE` | `warn` | `warn` 提示，`block` 拒绝命中的调用 |
+| `CCG_GUARD_MAX_COLCON` | `4` | `ros2` 检查显式指定的并行编译任务数 |
 | `CODEX_TIMEOUT` | `7200` | Wrapper 超时（秒） |
 | `CODEAGENT_POST_MESSAGE_DELAY` | `5` | 完成后延迟（秒） |
 | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | 未设置 | 设为 `1` 启用 Agent Teams 并行 |
+
+`ros2` 会检查部分设备写入、激活命令和同名 launch 进程。它只识别部分命令模式。真机操作仍需独立安全审查和用户明确授权。
 
 ## 更新 / 卸载
 
 ```bash
 npx ccg-ros2-workflow@latest update # 更新到最新版
 npx ccg-ros2-workflow doctor     # 更新后健康检查
-npx ccg-ros2-workflow uninstall  # 彻底卸载
+npx ccg-ros2-workflow uninstall  # 移除工作流，保留快照
 ```
 
 ## 致谢
@@ -323,4 +349,4 @@ MIT
 
 ---
 
-v3.7.6-ros2.1 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](./CONTRIBUTING.md)
+v3.8.0-ros2.1 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](./CONTRIBUTING.md)

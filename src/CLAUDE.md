@@ -2,7 +2,7 @@
 
 > [根目录](../CLAUDE.md) > **src**
 
-**Last Updated**: 2026-09-15
+**Last Updated**: 2026-12-27
 
 ---
 
@@ -24,7 +24,7 @@
 | `dist/` | `unbuild` 产物，`cli.mjs` + `index.mjs` 各一份 |
 | `bin/ccg.mjs` | npm bin 脚本，加载 `dist/cli.mjs` |
 
-**启动链**：`npx ccg-ros2-workflow` → `bin/ccg.mjs` → `dist/cli.mjs` → `cli.ts:main()` → `setupCommands()` → `cli.parse()`
+**启动链**：`npx ccg-ros2-workflow` → `bin/ccg.mjs` → `dist/cli.mjs` → `cli.ts:runCli()` → `setupCommands()` → `cli.parse()`
 
 ---
 
@@ -36,6 +36,7 @@
 |------|------|------|----------|
 | `ccg` (默认) | — | 显示交互式菜单 | `commands/menu.ts:showMainMenu()` |
 | `ccg init` | `ccg i` | 4 步交互安装向导 | `commands/init.ts:init()` |
+| `ccg-ros2-workflow backup` | — | 配置快照的 create、list、restore、prune | `commands/backup.ts` |
 | `ccg diagnose-mcp` | — | 诊断 MCP 配置问题 | `commands/diagnose-mcp.ts:diagnoseMcp()` |
 | `ccg fix-mcp` | — | 修复 Windows MCP 配置 | `commands/diagnose-mcp.ts:fixMcp()` |
 | `ccg config mcp` | — | 配置 MCP Token | `commands/config-mcp.ts:configMcp()` |
@@ -127,7 +128,7 @@ v1.7.83 将原 1878 行单文件拆分为 5 个聚焦模块，各自边界清晰
 #### Binary 管理（`src/utils/installer.ts:61`）
 
 ```typescript
-const EXPECTED_BINARY_VERSION = '5.16.1'  // 必须与 codeagent-wrapper/main.go 中 version 常量保持一致
+const EXPECTED_BINARY_VERSION = '5.17.0-ros2.1'  // 必须与 codeagent-wrapper/main.go 中 version 常量保持一致
 
 // 仅从 fork 的 preset Release 下载；curl/fetch 回退不切换来源：
 const BINARY_SOURCES = [
@@ -137,7 +138,7 @@ const BINARY_SOURCES = [
 
 - 下载前检查：`binary --version` 输出与 `EXPECTED_BINARY_VERSION` 对比，版本一致则跳过下载
 - 优先用 `curl`（自动读取系统代理 `HTTPS_PROXY`），失败后降级 Node.js `fetch`
-- 下载失败显示红框警告 + fork Release 手动修复指引，安装结果返回失败
+- 下载到临时文件，先检查 `SHA256SUMS`，再检查 `--version`，两项通过后才替换。失败时保留旧包装器。
 
 ⚠️ **版本同步铁律**：修改 Go 代码时必须同步更新 `EXPECTED_BINARY_VERSION` 和 `codeagent-wrapper/main.go` 中的 `version`，两值必须一致，否则 `update` 不会触发 binary 重新下载。
 
