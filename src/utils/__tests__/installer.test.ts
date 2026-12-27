@@ -293,14 +293,14 @@ describe('installWorkflows E2E — mcpProvider="contextweaver"', () => {
     await fs.remove(tmpDir)
   })
 
-  it('installs all workflows without errors', async () => {
+  it('installs all workflows without errors', { timeout: 120_000 }, async () => {
     const result = await installWithFixture(getAllCommandIds(), tmpDir, true, {
       mcpProvider: 'contextweaver',
       mcpServers: ['contextweaver'],
     })
     expect(result.success).toBe(true)
     expect(result.errors).toEqual([])
-  }, 120_000)
+  })
 
   it('generated command files contain contextweaver references', async () => {
     const planContent = readFileSync(join(tmpDir, 'commands', 'ccg', 'plan.md'), 'utf-8')

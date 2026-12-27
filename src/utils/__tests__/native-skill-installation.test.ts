@@ -39,7 +39,7 @@ describe('native skill integration', () => {
     }
   })
 
-  it('installs only the selected native entry, injects routing, and uninstalls its alias', async () => {
+  it('installs only the selected native entry, injects routing, and uninstalls its alias', { timeout: 30_000 }, async () => {
     const root = await setup()
     const result = await installWorkflows(['go'], root, true, {
       skillsProfile: ['verify-quality'], mcpProvider: 'skip',
@@ -64,9 +64,9 @@ describe('native skill integration', () => {
     expect(await fs.pathExists(join(root, 'skills', 'ccg-verify-quality'))).toBe(false)
     expect(await fs.readFile(join(root, 'skills', 'my-own-skill', 'SKILL.md'), 'utf8')).toBe('personal')
     expect(await fs.pathExists(join(root, '.ccg-skills', 'snapshots'))).toBe(true)
-  }, 30_000)
+  })
 
-  it('explicit compatibility mode disables managed aliases and preserves their cache', async () => {
+  it('explicit compatibility mode disables managed aliases and preserves their cache', { timeout: 30_000 }, async () => {
     const root = await setup()
     await installWorkflows(['go'], root, true, { skillsProfile: ['verify-quality'], mcpProvider: 'skip' })
     const result = await installWorkflows(['go'], root, true, { skillsMode: 'legacy', mcpProvider: 'skip' })
@@ -75,9 +75,9 @@ describe('native skill integration', () => {
     expect(await fs.pathExists(join(root, 'skills', 'ccg-verify-quality'))).toBe(false)
     expect(await fs.pathExists(join(root, 'skills', 'ccg', 'tools', 'verify-quality', 'SKILL.md'))).toBe(true)
     expect(await fs.pathExists(join(root, '.ccg-skills', 'snapshots'))).toBe(true)
-  }, 30_000)
+  })
 
-  it('returns an installation failure while preserving a conflicting user skill', async () => {
+  it('returns an installation failure while preserving a conflicting user skill', { timeout: 30_000 }, async () => {
     const root = await setup()
     await fs.ensureDir(join(root, 'skills', 'ccg-verify-quality'))
     const userFile = join(root, 'skills', 'ccg-verify-quality', 'SKILL.md')
@@ -86,9 +86,9 @@ describe('native skill integration', () => {
     expect(result.success).toBe(false)
     expect(result.errors.join('\n')).toMatch(/conflict|ownership|preserved/i)
     expect(await fs.readFile(userFile, 'utf8')).toBe('user-owned')
-  }, 30_000)
+  })
 
-  it('runs CommonJS Hooks inside an ESM project and preserves package metadata fields', async () => {
+  it('runs CommonJS Hooks inside an ESM project and preserves package metadata fields', { timeout: 30_000 }, async () => {
     const root = await setup()
     await fs.writeJson(join(root, 'package.json'), { type: 'module' })
     await fs.ensureDir(join(root, 'hooks', 'ccg'))
@@ -105,5 +105,5 @@ describe('native skill integration', () => {
       input: JSON.stringify({ prompt: '双模型审查' }), encoding: 'utf8',
     })
     expect(JSON.parse(output).hookSpecificOutput.additionalContext).toContain('--backend codex')
-  }, 30_000)
+  })
 })

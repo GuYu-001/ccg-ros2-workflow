@@ -50,7 +50,7 @@ describe('installWorkflows E2E — mcpProvider="skip"', () => {
     await fs.remove(tmpDir)
   })
 
-  it('installs all workflows without errors', async () => {
+  it('installs all workflows without errors', { timeout: 30_000 }, async () => {
     await prepareWrapper(tmpDir)
     const result = await installWorkflows(ALL_IDS, tmpDir, true, {
       mcpProvider: 'skip',
@@ -58,7 +58,7 @@ describe('installWorkflows E2E — mcpProvider="skip"', () => {
     expect(result.success).toBe(true)
     expect(result.errors).toEqual([])
     expect(result.installedCommands.length).toBeGreaterThan(0)
-  }, 30_000)
+  })
 
   it('generated command files contain no mcp__ace-tool references', async () => {
     const cmdDir = join(tmpDir, 'commands', 'ccg')
@@ -116,14 +116,14 @@ describe('installWorkflows E2E — mcpProvider="ace-tool" (control)', () => {
     await fs.remove(tmpDir)
   })
 
-  it('installs all workflows and injects ace-tool references', async () => {
+  it('installs all workflows and injects ace-tool references', { timeout: 30_000 }, async () => {
     await prepareWrapper(tmpDir)
     const result = await installWorkflows(ALL_IDS, tmpDir, true, {
       mcpProvider: 'ace-tool',
     })
     expect(result.success).toBe(true)
     expect(result.errors).toEqual([])
-  }, 30_000)
+  })
 
   it('generated files contain mcp__ace-tool__search_context (correct injection)', async () => {
     const planContent = readFileSync(join(tmpDir, 'commands', 'ccg', 'plan.md'), 'utf-8')

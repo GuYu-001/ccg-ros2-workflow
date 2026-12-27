@@ -1,6 +1,6 @@
 {
   "name": "ccg-ros2-workflow",
-  "version": "3.8.0-ros2.0",
+  "version": "3.8.0-ros2.1",
   "description": "ROS2 Multi-Model Collaborative Development Workflow - Codex (Low-level Control) + Antigravity (Upper-layer Application) + Claude (Orchestration)",
   "type": "module",
   "packageManager": "npm@10.9.2",
@@ -91,34 +91,40 @@
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build",
     "test": "vitest run",
-    "lint": "eslint",
-    "lint:fix": "eslint --fix",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs"
   },
   "dependencies": {
-    "ansis": "^4.1.0",
+    "ansis": "^4.6.1",
     "cac": "^6.7.14",
-    "fs-extra": "^11.3.2",
-    "i18next": "^25.5.2",
-    "i18next-fs-backend": "^2.6.9",
-    "inquirer": "^12.9.6",
-    "ora": "^9.0.0",
+    "fs-extra": "^11.4.1",
+    "i18next": "^26.7.2",
+    "i18next-fs-backend": "^2.7.5",
+    "inquirer": "^12.11.1",
+    "ora": "^9.4.1",
     "pathe": "^2.0.3",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
-    "@antfu/eslint-config": "^5.4.1",
     "@types/fs-extra": "^11.0.4",
-    "@types/node": "^22.0.0",
-    "@vitest/coverage-v8": "^3.2.7",
-    "eslint": "^9.36.0",
-    "tsx": "^4.20.5",
-    "typescript": "^5.9.2",
+    "@types/node": "^22.20.8",
+    "@vitest/coverage-v8": "4.1.12",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3",
     "unbuild": "^3.6.1",
+    "vite": "~6.4.6",
     "vitepress": "^1.6.4",
-    "vitest": "^3.1.1",
-    "yaml": "2.9.0"
+    "vitest": "4.1.12",
+    "yaml": "2.9.1"
+  },
+  "overrides": {
+    "vitepress": {
+      "vite": "$vite"
+    },
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0"
+    }
   }
 }

@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest'
 import type { DoctorDependencies } from '../../utils/doctor-checks'
 import fs from 'fs-extra'
 import { tmpdir } from 'node:os'
@@ -17,7 +18,8 @@ vi.mock('node:child_process', async (original) => {
 })
 
 let home: string
-let exec: ReturnType<typeof vi.fn>
+type DoctorExec = NonNullable<DoctorDependencies['exec']>
+let exec: Mock<DoctorExec>
 const hookFiles = ['task-utils.js', 'workflow-state.js', 'session-start.js', 'subagent-context.js', 'skill-router.js', 'session-guards.js']
 const hookEvents = { UserPromptSubmit: ['workflow-state.js', 'skill-router.js'], SessionStart: ['session-start.js'], PreToolUse: ['subagent-context.js'], PostToolUseFailure: ['session-guards.js'] }
 function deps(extra: DoctorDependencies = {}): DoctorDependencies {
@@ -49,7 +51,7 @@ async function codexInstall() {
 }
 beforeEach(async () => {
   home = await fs.mkdtemp(join(tmpdir(), 'ccg-doctor-'))
-  exec = vi.fn(() => 'tool version 1.2.3')
+  exec = vi.fn<DoctorExec>(() => 'tool version 1.2.3')
 })
 afterEach(async () => { await fs.remove(home) })
 

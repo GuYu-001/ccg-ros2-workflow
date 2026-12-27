@@ -172,7 +172,7 @@ describe('session guards: repeat-failure', () => {
     expect(parse(pre('make', { ...env, CCG_GUARD_MAX_REPEAT: '1' })).additionalContext).toContain('failed 1 times')
   })
 
-  it('denies once in block mode, then lets the next attempt through', () => {
+  it('denies once in block mode, then lets the next attempt through', { timeout: 30000 }, () => {
     for (let i = 0; i < 3; i++) fail('npm test', 'Exit code 1', env)
     const block = { ...env, CCG_GUARD_MODE: 'block' }
     expect(parse(pre('npm test', block)).permissionDecision).toBe('deny')
@@ -185,7 +185,7 @@ describe('session guards: repeat-failure', () => {
     expect(Object.keys(state)).toHaveLength(50)
     expect(JSON.stringify(state)).not.toContain('cmd-')
     expect((await stat(stateFile())).mode & 0o777).toBe(0o600)
-  }, 30000)
+  })
 
   it('uses CCG_GUARD_STATE_DIR and rejects unsafe session ids', async () => {
     const dir = join(root, 'state')

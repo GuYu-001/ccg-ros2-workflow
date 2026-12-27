@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [20, 22]
+        node-version: [20, 22, 24, 26]
 
     steps:
       - uses: actions/checkout@v4
@@ -54,4 +54,4 @@ jobs:
 
       - name: Go test
         working-directory: codeagent-wrapper
-        run: go test -short ./...
+        run: go test ./...
