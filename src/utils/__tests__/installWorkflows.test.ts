@@ -13,7 +13,7 @@ vi.mock('node:child_process', async (original) => {
   return { ...actual, execFileSync: vi.fn((path: string, args: string[], options?: import('node:child_process').ExecFileSyncOptions) => {
     const output = actual.execFileSync(path, args, options)
     // Run the Node PE fixture for real; only normalize its wrapper identity.
-    return args[0] === '--version' && fixturePaths.has(path) ? 'codeagent-wrapper version 5.16.1\n' : output
+    return args[0] === '--version' && fixturePaths.has(path) ? 'codeagent-wrapper version 5.17.0-ros2.1\n' : output
   }) }
 })
 
@@ -22,7 +22,7 @@ async function prepareWrapper(directory: string): Promise<void> {
   const binary = join(directory, 'bin', process.platform === 'win32' ? 'codeagent-wrapper.exe' : 'codeagent-wrapper')
   await fs.ensureDir(join(directory, 'bin'))
   if (process.platform === 'win32') { await fs.copyFile(process.execPath, binary); fixturePaths.add(binary) }
-  else await fs.writeFile(binary, '#!/usr/bin/env node\nconsole.log("codeagent-wrapper version 5.16.1")\n', { mode: 0o755 })
+  else await fs.writeFile(binary, '#!/usr/bin/env node\nconsole.log("codeagent-wrapper version 5.17.0-ros2.1")\n', { mode: 0o755 })
 }
 
 // Collect all .md files recursively

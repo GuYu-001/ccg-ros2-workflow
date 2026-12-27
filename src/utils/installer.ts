@@ -75,7 +75,7 @@ export type { SkillMeta } from './skill-registry'
  * Must match the `version` constant in codeagent-wrapper/main.go.
  * When this differs from the installed binary, update triggers re-download.
  */
-export const EXPECTED_BINARY_VERSION = '5.16.1'
+export const EXPECTED_BINARY_VERSION = '5.17.0-ros2.1'
 
 // ═══════════════════════════════════════════════════════
 // Install context — shared across sub-functions

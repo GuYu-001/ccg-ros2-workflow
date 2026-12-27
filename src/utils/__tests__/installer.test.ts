@@ -39,13 +39,13 @@ vi.mock('node:child_process', async (original) => {
     }
     if (basename(file).startsWith('.ccg-') && args[0] === '--version') fixture.stagedProbes++
     if ((fixture.simulatedPlatform || fixture.versionOverride) && args[0] === '--version') {
-      return `codeagent-wrapper version ${fixture.versionOverride || '5.16.1'}\n`
+      return `codeagent-wrapper version ${fixture.versionOverride || '5.17.0-ros2.1'}\n`
     }
     const output = actual.execFileSync(file, args, options)
     // Windows uses a runnable Node PE fixture. Verify execution for real, then
     // normalize its identity; this checks installation, not the real Go binary.
     return process.platform === 'win32' && file.endsWith('.exe') && args[0] === '--version'
-      ? 'codeagent-wrapper version 5.16.1\n' : output
+      ? 'codeagent-wrapper version 5.17.0-ros2.1\n' : output
   }) }
 })
 let assetDirectory: string
@@ -53,7 +53,7 @@ beforeAll(async () => {
   assetDirectory = await fs.mkdtemp(join(tmpdir(), 'ccg-binary-fixture-'))
   fixture.asset = join(assetDirectory, 'wrapper-asset')
   if (process.platform === 'win32') await fs.copy(process.execPath, fixture.asset)
-  else await fs.writeFile(fixture.asset, '#!/usr/bin/env node\nconsole.log("codeagent-wrapper version 5.16.1")\n', { mode: 0o600 })
+  else await fs.writeFile(fixture.asset, '#!/usr/bin/env node\nconsole.log("codeagent-wrapper version 5.17.0-ros2.1")\n', { mode: 0o600 })
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('Installer tests must not use live HTTP'))))
 })
 afterAll(async () => { vi.unstubAllGlobals(); await fs.remove(assetDirectory) })

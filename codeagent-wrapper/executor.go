@@ -795,6 +795,14 @@ func buildCodexArgs(cfg *Config, targetArg string) []string {
 		args = append(args, "-c", "mcp_servers={}")
 	}
 
+	// Exec-level options, so they apply to `exec resume` as well.
+	if model := modelFor(cfg, "codex"); model != "" {
+		args = append(args, "-m", model)
+	}
+	if effort := effortFor(cfg, "codex"); effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+effort)
+	}
+
 	if isResume {
 		return append(args,
 			"--json",
@@ -843,6 +851,8 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 		GrokModel:     taskSpec.GrokModel,
 		KimiModel:     taskSpec.KimiModel,
 		OpencodeModel: taskSpec.OpencodeModel,
+		Model:         taskSpec.Model,
+		Effort:        taskSpec.Effort,
 		WithMCP:       taskSpec.WithMCP,
 	}
 
