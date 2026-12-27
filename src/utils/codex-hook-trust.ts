@@ -190,7 +190,7 @@ export async function existingTarget(path: string): Promise<string | null> {
   }
 }
 
-async function writeAtomic(destination: string, content: string) {
+export async function writeAtomic(destination: string, content: string) {
   const target = await existingTarget(destination)
   const path = target ?? destination
   const mode = target ? (await fs.stat(target)).mode & 0o777 : 0o600

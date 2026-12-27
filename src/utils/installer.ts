@@ -7,7 +7,7 @@ import ansis from 'ansis'
 import fs from 'fs-extra'
 import { basename, join, relative } from 'pathe'
 import { getAllCommandIds, getLegacyCommandIds, getWorkflowById } from './installer-data'
-import { existingTarget, installedCcgHookTrustEntries, installedHookTemplate, mergeCcgHooks, readHooksJson, trustCcgCodexHooks, uninstallCcgCodexHooks, writeHooksJson } from './codex-hook-trust'
+import { existingTarget, installedCcgHookTrustEntries, installedHookTemplate, mergeCcgHooks, readHooksJson, trustCcgCodexHooks, uninstallCcgCodexHooks, writeAtomic as writeCodexFile, writeHooksJson } from './codex-hook-trust'
 import { PACKAGE_ROOT, detectInstalledMcpServers, injectConfigVariables, injectHookConfig, isMcpAvailable, quoteCommandPath, replaceHomePathsInTemplate } from './installer-template'
 import { readCcgConfig } from './config'
 import { installSkillCommands } from './skill-registry'
@@ -551,6 +551,23 @@ async function installSkillGeneratedCommands(ctx: InstallContext): Promise<void>
 }
 
 /**
+ * AGENTS.md is shared. Keep all bytes outside the managed block, including
+ * CRLF and a missing final newline. Reject ambiguous markers before any writes.
+ */
+async function codexAgentRules(path: string) {
+  const current = await existingTarget(path) ? await fs.readFile(path, 'utf8') : ''
+  const markers = [...current.matchAll(/^<!-- CCG:(START|END)\b[^\r\n]*?-->[ \t]*(?:\r?\n|$)/gm)]
+  if (!markers.length) return { before: '', after: current, managed: false }
+  if (markers.length !== 2 || markers[0][1] !== 'START' || markers[1][1] !== 'END')
+    throw new Error('Ambiguous CCG markers in ~/.codex/AGENTS.md. Repair the CCG block and retry.')
+  return {
+    before: current.slice(0, markers[0].index),
+    after: current.slice(markers[1].index! + markers[1][0].length),
+    managed: true,
+  }
+}
+
+/**
  * Install Codex-mode files: AGENTS.md + .codex/config.toml + .codex/agents/*.toml
  * These enable Codex CLI as an alternative lead orchestrator (Codex-led multi-model mode).
  * Files are installed to ~/.codex/ (global) and user copies AGENTS.md to project root.
@@ -571,6 +588,8 @@ export async function installCodexMode(): Promise<{ success: boolean, message: s
     const merged = mergeCcgHooks(existing, template, codexHome)
     const configDest = join(codexHome, 'config.toml')
     const configTarget = await existingTarget(configDest)
+    const rulesPath = join(codexHome, 'AGENTS.md')
+    const rules = await codexAgentRules(rulesPath)
     await fs.ensureDir(join(codexHome, 'agents'))
 
     // Read CCG config once — reused for template variable injection across
@@ -604,7 +623,7 @@ export async function installCodexMode(): Promise<{ success: boolean, message: s
       let content = await fs.readFile(agentsMdSrc, 'utf-8')
       content = injectConfigVariables(content, injectOpts)
       content = replaceHomePathsInTemplate(content, join(homedir(), '.claude'))
-      await fs.writeFile(join(codexHome, 'AGENTS.md'), content, 'utf-8')
+      await writeCodexFile(rulesPath, rules.before + content.trimEnd() + '\n' + rules.after)
     }
 
     // hooks/ — inject template variables into ccg-workflow.py so the guidance
@@ -663,6 +682,7 @@ export async function uninstallCodexMode(): Promise<{ success: boolean, removed:
   const agentsMd = join(codexHome, 'AGENTS.md')
 
   try {
+    const rules = await codexAgentRules(agentsMd)
     let registrationCleared = false
     try {
       const registration = await uninstallCcgCodexHooks(codexHome)
@@ -682,15 +702,19 @@ export async function uninstallCodexMode(): Promise<{ success: boolean, removed:
       }
     }
 
-    if (await fs.pathExists(agentsMd)) {
-      const content = await fs.readFile(agentsMd, 'utf-8')
-      if (content.includes('<!-- CCG:START')) {
-        await fs.remove(agentsMd)
-        removed.push('~/.codex/AGENTS.md')
+    if (rules.managed) {
+      const restored = rules.before + rules.after
+      if (restored || (await fs.lstat(agentsMd)).isSymbolicLink()) {
+        await writeCodexFile(agentsMd, restored)
+        removed.push('~/.codex/AGENTS.md (CCG block only)')
       }
       else {
-        skipped.push('~/.codex/AGENTS.md (not managed by CCG)')
+        await fs.unlink(agentsMd)
+        removed.push('~/.codex/AGENTS.md')
       }
+    }
+    else if (await fs.pathExists(agentsMd)) {
+      skipped.push('~/.codex/AGENTS.md (not managed by CCG)')
     }
 
     // config.toml is user-owned; preserve all settings and provider selections.

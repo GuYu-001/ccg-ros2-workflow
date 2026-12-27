@@ -70,6 +70,43 @@ describe('mergeCcgHooks', () => {
   })
 })
 
+describe('Codex AGENTS.md ownership', () => {
+  it('preserves existing rules and later additions through repeat installs and uninstall', async () => {
+    const path = join(codexHome, 'AGENTS.md')
+    const user = '# Robot rules\r\nDo not move hardware without explicit permission.'
+    await fs.outputFile(path, user)
+    expect((await installCodexMode()).success).toBe(true)
+    const first = await fs.readFile(path, 'utf8')
+    expect(first.endsWith(user)).toBe(true)
+    expect(first.match(/<!-- CCG:START/g)).toHaveLength(1)
+    await fs.writeFile(path, 'personal preamble\n' + first)
+    expect((await installCodexMode()).success).toBe(true)
+    expect(await fs.readFile(path, 'utf8')).toBe('personal preamble\n' + first)
+    expect((await uninstallCodexMode()).success).toBe(true)
+    expect(await fs.readFile(path, 'utf8')).toBe('personal preamble\n' + user)
+  })
+
+  it.each(['<!-- CCG:START -->\ntext', '<!-- CCG:END -->\n<!-- CCG:START -->', '<!-- CCG:START -->\n<!-- CCG:START -->\n<!-- CCG:END -->'])('refuses ambiguous markers before changing other files', async (content) => {
+    const path = join(codexHome, 'AGENTS.md')
+    await fs.outputFile(path, content)
+    expect((await installCodexMode()).success).toBe(false)
+    expect((await uninstallCodexMode()).success).toBe(false)
+    expect(await fs.readdir(codexHome)).toEqual(['AGENTS.md'])
+    expect(await fs.readFile(path, 'utf8')).toBe(content)
+  })
+
+  it.skipIf(process.platform === 'win32')('preserves linked rule files through install and uninstall', async () => {
+    const path = join(codexHome, 'AGENTS.md')
+    const real = join(home, 'dotfiles/AGENTS.md')
+    await fs.outputFile(real, '# Shared\n')
+    await fs.ensureSymlink(real, path)
+    expect((await installCodexMode()).success).toBe(true)
+    expect((await uninstallCodexMode()).success).toBe(true)
+    expect((await fs.lstat(path)).isSymbolicLink()).toBe(true)
+    expect(await fs.readFile(real, 'utf8')).toBe('# Shared\n')
+  })
+})
+
 describe('trust and registration lifecycle', () => {
   const hooksPath = () => join(codexHome, 'hooks.json')
   const scriptPath = () => join(codexHome, 'hooks', 'ccg-workflow.py')
