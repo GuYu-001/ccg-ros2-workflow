@@ -78,7 +78,7 @@ export function createDefaultConfig(options: {
     paths: {
       commands: join(homedir(), '.claude', 'commands', 'ccg'),
       prompts: join(CCG_DIR, 'prompts'), // v1.4.0: 移到配置目录
-      backup: join(CCG_DIR, 'backup'),
+      backup: join(CCG_DIR, 'backups'),
     },
     mcp: {
       provider: options.mcpProvider || 'fast-context',

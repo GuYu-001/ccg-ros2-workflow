@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { getBackupsDir } from '../backup'
 import { createDefaultConfig, createDefaultRouting } from '../config'
 
 describe('createDefaultRouting', () => {
@@ -80,7 +81,7 @@ describe('createDefaultConfig', () => {
     const config = createDefaultConfig(baseOptions)
     expect(config.paths.commands).toContain('.claude')
     expect(config.paths.prompts).toContain('.ccg')
-    expect(config.paths.backup).toContain('.ccg')
+    expect(config.paths.backup).toBe(getBackupsDir())
   })
 
   it('preserves routing config exactly', () => {
