@@ -284,12 +284,9 @@ describe('template variable completeness', () => {
 
 // ─────────────────────────────────────────────────────────────
 // D. installWorkflows E2E — contextweaver provider
-//    Skipped by default: this provider triggers a real
-//    `npm install -g @hsingjui/contextweaver` which performs
-//    network IO and may need sudo. Run manually when validating
-//    contextweaver flow: `vitest --testNamePattern contextweaver`
+//    The workflow renderer uses only a simulated inventory, no MCP installer.
 // ─────────────────────────────────────────────────────────────
-describe.skip('installWorkflows E2E — mcpProvider="contextweaver"', () => {
+describe('installWorkflows E2E — mcpProvider="contextweaver"', () => {
   const tmpDir = join(tmpdir(), `ccg-test-cw-${Date.now()}`)
 
   afterAll(async () => {
@@ -299,6 +296,7 @@ describe.skip('installWorkflows E2E — mcpProvider="contextweaver"', () => {
   it('installs all workflows without errors', async () => {
     const result = await installWithFixture(getAllCommandIds(), tmpDir, true, {
       mcpProvider: 'contextweaver',
+      mcpServers: ['contextweaver'],
     })
     expect(result.success).toBe(true)
     expect(result.errors).toEqual([])

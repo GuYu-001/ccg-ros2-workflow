@@ -117,6 +117,8 @@ interface InstallContext {
   config: InstallConfig
   templateDir: string
   result: InstallResult
+  /** `claude --version`, or null when it can't be determined. */
+  claudeCodeVersion: string | null
   mcpHashes: Record<string, string>
 }
 
@@ -1036,7 +1038,7 @@ async function installEngineFiles(ctx: InstallContext): Promise<void> {
 // CCG 3.0 Hook installation
 // ═══════════════════════════════════════════════════════
 
-const HOOK_FILES = ['task-utils.js', 'workflow-state.js', 'session-start.js', 'subagent-context.js', 'skill-router.js']
+const HOOK_FILES = ['task-utils.js', 'workflow-state.js', 'session-start.js', 'subagent-context.js', 'skill-router.js', 'session-guards.js']
 
 /**
  * Install CCG hook scripts to ~/.claude/hooks/ccg/
@@ -1073,6 +1075,46 @@ async function installHookScripts(ctx: InstallContext): Promise<void> {
   catch (error) {
     ctx.result.errors.push(`Failed to install hook scripts: ${error}`)
   }
+}
+
+/**
+ * Claude Code before 2.1.101 ignores the WHOLE settings.json when it meets a
+ * hook event name it doesn't know (changelog 2.1.101). The release that added
+ * PostToolUseFailure isn't in the changelog, so that event is registered only
+ * when the installed Claude Code is known to be 2.1.101 or newer. Missing it
+ * only disables the opt-in repeat-failure guard.
+ */
+const MIN_CLAUDE_FOR_OPTIONAL_HOOK_EVENTS = [2, 1, 101]
+const OPTIONAL_HOOK_EVENTS = ['PostToolUseFailure']
+
+async function detectClaudeCodeVersion(): Promise<string | null> {
+  try {
+    const { execFileSync } = await import('node:child_process')
+    // No shell; NoDefaultCurrentDirectoryInExePath keeps Windows from running
+    // a `claude.exe` planted in the current directory.
+    const out = execFileSync('claude', ['--version'], {
+      encoding: 'utf-8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+      env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+    })
+    return out.match(/\d+\.\d+\.\d+/)?.[0] ?? null
+  }
+  catch {
+    return null
+  }
+}
+
+export function supportsOptionalHookEvents(version: string | null | undefined): boolean {
+  const parts = version?.match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number)
+  if (!parts)
+    return false
+  for (let i = 0; i < MIN_CLAUDE_FOR_OPTIONAL_HOOK_EVENTS.length; i++) {
+    if (parts[i] !== MIN_CLAUDE_FOR_OPTIONAL_HOOK_EVENTS[i])
+      return parts[i] > MIN_CLAUDE_FOR_OPTIONAL_HOOK_EVENTS[i]
+  }
+  return true
 }
 
 /** Preserve user handlers even when they share a matcher with CCG. */
@@ -1112,7 +1154,7 @@ async function registerHooksInSettings(ctx: InstallContext): Promise<void> {
     // Claude Code reads `timeout` in SECONDS (default 600). Releases before
     // 3.8.0 wrote 10000/5000/15000 here, i.e. hours; the loop below replaces
     // those entries on reinstall/update.
-    const ccgHookDefs = {
+    const ccgHookDefs: Record<string, Record<string, unknown>> = {
       UserPromptSubmit: {
         hooks: [
           { type: 'command', command: `node ${join(hooksDir, 'workflow-state.js')}`, timeout: 10 },
@@ -1127,6 +1169,25 @@ async function registerHooksInSettings(ctx: InstallContext): Promise<void> {
         matcher: 'Bash|Agent',
         hooks: [{ type: 'command', command: `node ${join(hooksDir, 'subagent-context.js')}`, timeout: 15 }],
       },
+      // Opt-in session guards (templates/hooks/session-guards.js): records a
+      // failed Bash command only when CCG_GUARDS is set, else exits at once.
+      PostToolUseFailure: {
+        matcher: 'Bash',
+        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'session-guards.js')}`, timeout: 5 }],
+      },
+    }
+
+    if (!supportsOptionalHookEvents(ctx.claudeCodeVersion)) {
+      for (const event of OPTIONAL_HOOK_EVENTS) {
+        delete ccgHookDefs[event]
+        if (!Array.isArray(hooks[event]))
+          continue
+        const { kept } = stripCcgHooks(hooks[event] as Record<string, unknown>[])
+        if (kept.length > 0)
+          hooks[event] = kept
+        else
+          delete hooks[event]
+      }
     }
 
     for (const [event, def] of Object.entries(ccgHookDefs)) {
@@ -1179,6 +1240,8 @@ export async function installWorkflows(
     skipImpeccable?: boolean
     skillsProfile?: string[]
     skillsMode?: 'legacy' | 'native'
+    /** Override `claude --version` detection (tests); null = unknown. */
+    claudeCodeVersion?: string | null
   },
 ): Promise<InstallResult> {
   const mcpProvider = config?.mcpProvider || 'fast-context'
@@ -1210,6 +1273,7 @@ export async function installWorkflows(
       errors: [],
       configPath: '',
     },
+    claudeCodeVersion: config?.claudeCodeVersion !== undefined ? config.claudeCodeVersion : await detectClaudeCodeVersion(),
   }
 
   // ── Pre-flight: validate template directory exists ──
