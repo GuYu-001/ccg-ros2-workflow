@@ -11,6 +11,7 @@ import { createDefaultConfig, ensureCcgDir, getCcgDir, readCcgConfig, writeCcgCo
 import { configureGeminiCliApi, getAllCommandIds, getCoreCommandIds, installAceTool, installAceToolRs, installContextWeaver, installFastContext, installMcpServer, installWorkflows, showBinaryDownloadWarning, syncMcpToCodex, syncMcpToGemini, warnBinaryVersionMismatch, writeFastContextPrompt } from '../utils/installer'
 import { isWindows } from '../utils/platform'
 import { probeAgyOutputFormat } from '../utils/cli-probe'
+import { snapshotSafe } from '../utils/backup'
 import { migrateToV1_4_0, needsMigration } from '../utils/migration'
 import { promptRoutingModelOptions } from '../utils/model-selection'
 import type { RoutingModelFields } from '../utils/backend-models'
@@ -961,6 +962,9 @@ export async function init(options: InitOptions = {}): Promise<void> {
     console.log()
   }
 
+  // Back up the user config files about to be rewritten (warns, never aborts)
+  await snapshotSafe('init')
+
   // Install
   const spinner = ora(i18n.t('init:installing')).start()
 
@@ -1011,9 +1015,6 @@ export async function init(options: InitOptions = {}): Promise<void> {
       skillsMode: selectedSkillsMode,
     })
 
-    // Save config FIRST - ensure it's created even if installation fails
-    await writeCcgConfig(config)
-
     // Install workflows and commands
     const installDir = options.installDir || join(homedir(), '.claude')
     const result = await installWorkflows(selectedWorkflows, installDir, options.force, {
@@ -1043,6 +1044,9 @@ export async function init(options: InitOptions = {}): Promise<void> {
       process.exitCode = 1
       return
     }
+
+    // Only mark a workflow version installed after its files and wrapper pass verification.
+    await writeCcgConfig(config)
 
     // Install selected MCP tools (multiple can be installed)
     spinner.succeed(ansis.green(i18n.t('init:installSuccess')))

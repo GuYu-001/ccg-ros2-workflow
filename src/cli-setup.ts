@@ -1,4 +1,7 @@
 import type { CAC } from 'cac'
+import cac from 'cac'
+import { snapshotSafe } from './utils/backup'
+import { backupCommand } from './commands/backup'
 import type { CliOptions } from './types'
 import ansis from 'ansis'
 import { version } from '../package.json'
@@ -30,6 +33,7 @@ function customizeHelp(sections: any[]): any[] {
       `  ${ansis.cyan('ccg-ros2-workflow diagnose-mcp')} ${i18n.t('cli:help.commandDescriptions.diagnoseMcp')}`,
       `  ${ansis.cyan('ccg-ros2-workflow fix-mcp')}      ${i18n.t('cli:help.commandDescriptions.fixMcp')}`,
       `  ${ansis.cyan('ccg-ros2-workflow doctor')}       Check installation health`,
+      `  ${ansis.cyan('ccg-ros2-workflow backup')}       ${i18n.t('cli:help.commandDescriptions.backup')}`,
       `  ${ansis.cyan('ccg-ros2-workflow update')}       ${i18n.t('menu:options.update')}`,
       `  ${ansis.cyan('ccg-ros2-workflow status')}       Show installation overview`,
       `  ${ansis.cyan('ccg-ros2-workflow codex-mode')}   Install/uninstall Codex-Led mode`,
@@ -90,6 +94,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
   // Default command - show menu
   cli
     .command('', i18n.t('cli:help.commandDescriptions.showMenu'))
+    .alias('menu')
     .option('--lang, -l <lang>', `${i18n.t('cli:help.optionDescriptions.displayLanguage')} (zh-CN, en)`)
     .action(async (options: CliOptions) => {
       if (options.lang) {
@@ -117,7 +122,28 @@ export async function setupCommands(cli: CAC): Promise<void> {
       await init(options)
     })
 
-  cli.command('update', i18n.t('menu:options.update')).action(() => update())
+  // Update command (interactive: confirms, may ask to reconfigure routing)
+  cli
+    .command('update', i18n.t('cli:help.commandDescriptions.update'))
+    .action(async () => {
+      if (!process.stdin.isTTY) {
+        console.error(ansis.red(`✗ ${i18n.t('cli:errors.updateNeedsTty')}`))
+        process.exitCode = 1
+        return
+      }
+      await update()
+    })
+
+  // Backups of the user config files CCG modifies
+  cli
+    .command('backup [action] [target]', i18n.t('cli:help.commandDescriptions.backup'))
+    .option('--json', 'Print list or create output as JSON')
+    .option('--yes, -y', 'Restore without asking (required when stdin is not a TTY)')
+    .option('--keep <n>', 'prune: how many of the newest backups to keep (default 20)')
+    .action(async (action: string | undefined, target: string | undefined, options: { json?: boolean, yes?: boolean, keep?: string | number }) => {
+      const code = await backupCommand(action ?? 'list', target, options)
+      if (code !== 0) process.exitCode = code
+    })
 
   // Diagnose MCP command
   cli
@@ -130,6 +156,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
   cli
     .command('fix-mcp', i18n.t('cli:help.commandDescriptions.fixMcp'))
     .action(async () => {
+      await snapshotSafe('fix-mcp')
       await fixMcp()
     })
 
@@ -138,6 +165,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
     .command('config <subcommand>', i18n.t('cli:help.commandDescriptions.configMcp'))
     .action(async (subcommand: string) => {
       if (subcommand === 'mcp') {
+        await snapshotSafe('config-mcp')
         await configMcp()
       }
       else {
@@ -162,6 +190,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
     .command('codex-mode <action>', 'Install or uninstall Codex-Led mode (non-interactive)')
     .action(async (action: string) => {
       if (action === 'install') {
+        await snapshotSafe('codex-mode-install')
         const result = await installCodexMode()
         if (result.success) {
           console.log(ansis.green('✓ Codex mode installed'))
@@ -173,6 +202,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
         }
       }
       else if (action === 'uninstall') {
+        await snapshotSafe('codex-mode-uninstall')
         const result = await uninstallCodexMode()
         if (result.success) {
           console.log(ansis.green('✓ Codex mode uninstalled'))
@@ -196,6 +226,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
     .command('uninstall', 'Uninstall CCG workflows from ~/.claude/ (non-interactive)')
     .action(async () => {
       const installDir = join(homedir(), '.claude')
+      await snapshotSafe('uninstall')
       const result = await uninstallWorkflows(installDir)
       if (result.success) {
         console.log(ansis.green('✓ CCG uninstalled'))
@@ -212,4 +243,36 @@ export async function setupCommands(cli: CAC): Promise<void> {
 
   cli.help(sections => customizeHelp(sections))
   cli.version(version)
+}
+
+function isCacError(error: unknown): error is Error {
+  return error instanceof Error && error.name === 'CACError'
+}
+
+/** cac throws CACError for bad input; show one line + a hint instead of a stack trace. */
+function reportCliError(cli: CAC, error: Error): void {
+  const unknown = cli.matchedCommand?.name === '' && error.message.startsWith('Unused args') && cli.args.length > 0
+  const message = unknown ? i18n.t('cli:errors.unknownCommand', { command: String(cli.args[0]) }) : error.message
+  console.error(ansis.red(`✗ ${message}`))
+  console.error(ansis.gray(`  ${i18n.t('cli:errors.helpHint')}`))
+}
+
+export async function runCli(argv: string[] = process.argv): Promise<void> {
+  const cli = cac('ccg-ros2-workflow')
+  await setupCommands(cli)
+  try {
+    cli.parse(argv, { run: false })
+    // cac 6 lets the default command swallow unknown positional arguments.
+    if (cli.matchedCommand?.name === '' && cli.args.length) {
+      reportCliError(cli, new Error('Unused args'))
+      process.exitCode = 1
+      return
+    }
+    await cli.runMatchedCommand()
+  }
+  catch (error) {
+    if (!isCacError(error)) throw error
+    reportCliError(cli, error)
+    process.exitCode = 1
+  }
 }

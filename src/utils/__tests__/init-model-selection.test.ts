@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   writeSettings: vi.fn(),
 }))
 
+vi.mock('../backup', () => ({ snapshotSafe: vi.fn() }))
 vi.mock('inquirer', () => ({ default: { prompt: mocks.prompt, Separator: class {} } }))
 vi.mock('node:child_process', async (original) => {
   const actual = await original<typeof cp>()
@@ -398,6 +399,7 @@ describe('OpenCode configuration during init', () => {
     expect(mocks.spinnerFailed).toHaveBeenCalled()
     expect(mocks.spinnerSucceeded).not.toHaveBeenCalled()
     expect(mocks.installMcp).not.toHaveBeenCalled()
+    expect(mocks.writeConfig).not.toHaveBeenCalled()
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('Skill conflict'))
   })
 

@@ -530,6 +530,8 @@ describe('installWorkflows — binary installation', () => {
       expect(result.success).toBe(false)
       expect(result.errors.join(' ')).toContain('SHA-256 mismatch')
       expect(fixture.stagedProbes).toBe(before)
+      expect(await fs.pathExists(join(directory, 'commands/ccg/go.md'))).toBe(false)
+      expect(await fs.pathExists(join(directory, 'settings.json'))).toBe(false)
       expect(await fs.readFile(join(bin, name), 'utf8')).toBe(old)
       expect(await fs.readdir(bin)).toEqual([name])
     }

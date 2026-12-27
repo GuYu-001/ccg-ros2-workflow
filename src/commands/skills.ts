@@ -5,6 +5,7 @@ import { getSkillCatalog, installedNames, installSkills, listSkills, removeSkill
 import type { SkillManagerOptions, SkillTarget } from '../utils/skill-manager'
 import { resolveSkillPaths } from '../utils/skill-manager'
 import { readCcgConfig, writeCcgConfig } from '../utils/config'
+import { snapshotSafe } from '../utils/backup'
 import { activateNativeSkills } from '../utils/skill-activation'
 
 export interface SkillCommandOptions extends SkillManagerOptions { json?: boolean, installed?: boolean }
@@ -15,6 +16,7 @@ async function saveNativeSelection(selected: string[], options: SkillManagerOpti
   if (paths.target !== 'claude' || paths.nativeDir !== defaults.nativeDir || paths.storeDir !== defaults.storeDir) return
   const config = await readCcgConfig()
   if (!config) return
+  await snapshotSafe('skills', { quiet: true })
   config.performance = { ...config.performance, skillsProfile: selected, skillsMode: 'native' }
   await writeCcgConfig(config)
   const notes = await activateNativeSkills({ installDir: dirname(defaults.nativeDir), names: selected })

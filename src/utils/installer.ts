@@ -1231,6 +1231,13 @@ export async function installWorkflows(
   await fs.ensureDir(join(installDir, '.ccg', 'prompts'))
   await fs.ensureDir(join(installDir, '.ccg', 'engine', 'strategies'))
 
+  // Do not deploy new templates against an unverified or incompatible binary.
+  await installBinaryFile(ctx)
+  if (!ctx.result.binInstalled) {
+    ctx.result.success = false
+    return ctx.result
+  }
+
   // Execute each install step
   await installCommandFiles(ctx, workflowIds)
   await installEngineFiles(ctx)
@@ -1242,7 +1249,6 @@ export async function installWorkflows(
   await installSkillFiles(ctx)
   await installSkillGeneratedCommands(ctx)
   await installRuleFiles(ctx)
-  await installBinaryFile(ctx)
 
   // ── Post-flight: validate installation produced results ──
   // Catch the case where all sub-steps silently returned empty
@@ -1446,7 +1452,12 @@ export async function uninstallWorkflows(installDir: string, options?: { preserv
   // Remove .ccg config directory (engine, prompts, strategies all live here)
   if (await fs.pathExists(ccgConfigDir)) {
     try {
-      await fs.remove(ccgConfigDir)
+      if ((await fs.lstat(ccgConfigDir)).isSymbolicLink()) throw new Error('Refusing to traverse a symlinked .ccg directory')
+      // Keep .ccg/backups: it holds the snapshot taken right before this uninstall.
+      for (const name of await fs.readdir(ccgConfigDir)) {
+        if (name !== 'backups') await fs.remove(join(ccgConfigDir, name))
+      }
+      if ((await fs.readdir(ccgConfigDir)).length === 0) await fs.remove(ccgConfigDir)
       result.removedPrompts.push('ALL_PROMPTS_AND_CONFIGS')
     }
     catch (error) {
@@ -1468,7 +1479,6 @@ export async function uninstallWorkflows(installDir: string, options?: { preserv
     }
   }
 
-  await fs.remove(join(installDir, MCP_HASHES))
   // Deregister CCG hooks from settings.json — preserve the user's own hooks.
   // CCG hook entries are identified by a command path that points at hooks/ccg/.
   const settingsPath = join(installDir, 'settings.json')
