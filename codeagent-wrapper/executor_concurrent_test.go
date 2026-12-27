@@ -193,7 +193,7 @@ func TestExecutorHelperCoverage(t *testing.T) {
 		_, _ = stdinPipe.Write([]byte{})
 		_ = stdinPipe.Close()
 		procHandle := rcProc.Process()
-		if procHandle == nil {
+		if procHandle == nil || procHandle.Pid() <= 0 {
 			t.Fatalf("expected process handle")
 		}
 		_ = procHandle.Signal(syscall.SIGTERM)
@@ -211,12 +211,6 @@ func TestExecutorHelperCoverage(t *testing.T) {
 		if rp.Signal(syscall.SIGTERM) != nil {
 			t.Fatalf("nil process Signal should be nil")
 		}
-		rpLive := &realProcess{proc: &os.Process{Pid: 99}}
-		if rpLive.Pid() != 99 {
-			t.Fatalf("expected pid 99, got %d", rpLive.Pid())
-		}
-		_ = rpLive.Kill()
-		_ = rpLive.Signal(syscall.SIGTERM)
 	})
 
 	t.Run("topologicalSortAndSkip", func(t *testing.T) {
