@@ -349,6 +349,13 @@ export function injectConfigVariables(content: string, config: {
   return processed
 }
 
+/** Bash examples must pass paths literally, including spaces and shell metacharacters. */
+export function quoteCommandPath(path: string, windowsShell = false): string {
+  if (/^[\w./:@+-]+$/.test(path)) return path
+  if (windowsShell) return '"' + path + '"'
+  return "'" + path.replaceAll("'", "'\\''") + "'"
+}
+
 /**
  * Replace ~ paths in template content with absolute paths.
  * Fixes Windows multi-user path resolution issues.
@@ -373,22 +380,25 @@ export function replaceHomePathsInTemplate(content: string, installDir: string):
 
   // Order matters: replace longer patterns first to avoid partial matches
   // 1. Replace ~/.claude/.ccg with absolute path (longest match first)
-  processed = processed.replace(/~\/\.claude\/\.ccg/g, toForwardSlash(ccgDir))
+  processed = processed.replace(/~\/\.claude\/\.ccg/g, () => toForwardSlash(ccgDir))
 
   // 2. Replace ~/.claude/bin/codeagent-wrapper with absolute path + .exe on Windows
   //    CRITICAL: Windows Git Bash requires explicit .exe extension
   const wrapperName = isWindows() ? 'codeagent-wrapper.exe' : 'codeagent-wrapper'
   const wrapperPath = `${toForwardSlash(binDir)}/${wrapperName}`
-  processed = processed.replace(/~\/\.claude\/bin\/codeagent-wrapper/g, wrapperPath)
+  const shellPath = quoteCommandPath(wrapperPath)
+  // Some Bash examples are embedded in a double-quoted tool-call string.
+  processed = processed.replace(/(command:\s*")?~\/\.claude\/bin\/codeagent-wrapper/g,
+    (_, prefix) => prefix ? prefix + JSON.stringify(shellPath).slice(1, -1) : shellPath)
 
   // 3. Replace ~/.claude/bin with absolute path (for other binaries)
-  processed = processed.replace(/~\/\.claude\/bin/g, toForwardSlash(binDir))
+  processed = processed.replace(/~\/\.claude\/bin/g, () => toForwardSlash(binDir))
 
   // 4. Replace ~/.claude with absolute path
-  processed = processed.replace(/~\/\.claude/g, toForwardSlash(claudeDir))
+  processed = processed.replace(/~\/\.claude/g, () => toForwardSlash(claudeDir))
 
   // 5. Replace remaining ~/ patterns with user home
-  processed = processed.replace(/~\//g, `${toForwardSlash(userHome)}/`)
+  processed = processed.replace(/~\//g, () => `${toForwardSlash(userHome)}/`)
 
   return processed
 }

@@ -142,7 +142,7 @@ function registeredCommands(settings: RecordValue, event: string): string[] {
   return registeredHandlers(settings, event).map(h => String(h.command))
 }
 function references(command: string, path: string): boolean {
-  const value = normalized(command)
+  const value = normalized(command.replaceAll("'\\''", "'"))
   const expected = normalized(path)
   const start = value.indexOf(expected)
   if (start < 0) return false

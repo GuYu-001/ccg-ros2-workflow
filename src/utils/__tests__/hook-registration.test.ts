@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'pathe'
@@ -51,6 +52,18 @@ describe.skipIf(process.platform === 'win32')('CCG hook registration in settings
     }
     expect(hooks.PostToolUseFailure).toEqual([{ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${join(dir, 'hooks', 'ccg', 'session-guards.js')}`, timeout: 5 }] }])
     expect(await fs.pathExists(join(dir, 'hooks', 'ccg', 'session-guards.js'))).toBe(true)
+  })
+
+  it('runs hooks and wrapper commands when the home path needs shell quoting', async () => {
+    const dir = join(await fresh(), "My robot's $HOME")
+    await prepare(dir)
+    expect((await install(dir)).errors).toEqual([])
+    const run = (command: string) => execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8', input: '{}', timeout: 5000 })
+    const guard = (await settingsOf(dir)).PostToolUseFailure[0].hooks[0]
+    expect(run(guard.command)).toBe('')
+    const command = await fs.readFile(join(dir, 'commands/ccg/spec-review.md'), 'utf8')
+    const path = command.match(/command: "(.*?) --progress/)![1]
+    expect(run(JSON.parse('"' + path + '"') + ' --version')).toContain(EXPECTED)
   })
 
   it('keeps user handlers in mixed groups on install and uninstall', async () => {

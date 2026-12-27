@@ -8,7 +8,7 @@ import fs from 'fs-extra'
 import { basename, join, relative } from 'pathe'
 import { getAllCommandIds, getLegacyCommandIds, getWorkflowById } from './installer-data'
 import { existingTarget, installedCcgHookTrustEntries, installedHookTemplate, mergeCcgHooks, readHooksJson, trustCcgCodexHooks, uninstallCcgCodexHooks, writeHooksJson } from './codex-hook-trust'
-import { PACKAGE_ROOT, detectInstalledMcpServers, injectConfigVariables, injectHookConfig, isMcpAvailable, replaceHomePathsInTemplate } from './installer-template'
+import { PACKAGE_ROOT, detectInstalledMcpServers, injectConfigVariables, injectHookConfig, isMcpAvailable, quoteCommandPath, replaceHomePathsInTemplate } from './installer-template'
 import { readCcgConfig } from './config'
 import { installSkillCommands } from './skill-registry'
 import { syncSkills, installedNames, removeSkills } from './skill-manager'
@@ -715,40 +715,6 @@ export async function uninstallCodexMode(): Promise<{ success: boolean, removed:
   }
 }
 
-async function _installCodexFilesInternal(ctx: InstallContext): Promise<void> {
-  const codexTemplateDir = join(ctx.templateDir, 'codex')
-  if (!(await fs.pathExists(codexTemplateDir))) return
-
-  try {
-    const codexHome = join(homedir(), '.codex')
-    const configDest = join(codexHome, 'config.toml')
-    const configTarget = await existingTarget(configDest)
-    await fs.ensureDir(join(codexHome, 'agents'))
-
-    // .codex/config.toml (merge, don't overwrite user's existing config)
-    const configSrc = join(codexTemplateDir, 'config.toml')
-    if (!configTarget && await fs.pathExists(configSrc)) {
-      await fs.copyFile(configSrc, configDest, fs.constants.COPYFILE_EXCL)
-    }
-
-    // .codex/agents/*.toml
-    const agentsSrc = join(codexTemplateDir, 'agents')
-    if (await fs.pathExists(agentsSrc)) {
-      await fs.copy(agentsSrc, join(codexHome, 'agents'), { overwrite: true })
-    }
-
-    // AGENTS.md → ~/.codex/AGENTS.md (global fallback)
-    const agentsMdSrc = join(codexTemplateDir, 'AGENTS.md')
-    if (await fs.pathExists(agentsMdSrc)) {
-      await fs.copy(agentsMdSrc, join(codexHome, 'AGENTS.md'), { overwrite: true })
-    }
-  }
-  catch (error) {
-    // Non-fatal: Codex mode is optional
-    ctx.result.errors.push(`Codex files install warning: ${error}`)
-  }
-}
-
 const CODEGRAPH_RULE = 'ccg-codegraph.md'
 
 /**
@@ -1143,6 +1109,7 @@ function stripCcgHooks(groups: Record<string, unknown>[]) {
 async function registerHooksInSettings(ctx: InstallContext): Promise<void> {
   const settingsPath = join(ctx.installDir, 'settings.json')
   const hooksDir = join(ctx.installDir, 'hooks', 'ccg')
+  const hookCommand = (file: string) => 'node ' + quoteCommandPath(join(hooksDir, file), process.platform === 'win32')
 
   try {
     const settings = await fs.pathExists(settingsPath) ? await fs.readJson(settingsPath) : {}
@@ -1157,23 +1124,23 @@ async function registerHooksInSettings(ctx: InstallContext): Promise<void> {
     const ccgHookDefs: Record<string, Record<string, unknown>> = {
       UserPromptSubmit: {
         hooks: [
-          { type: 'command', command: `node ${join(hooksDir, 'workflow-state.js')}`, timeout: 10 },
-          { type: 'command', command: `node ${join(hooksDir, 'skill-router.js')}`, timeout: 5 },
+          { type: 'command', command: hookCommand('workflow-state.js'), timeout: 10 },
+          { type: 'command', command: hookCommand('skill-router.js'), timeout: 5 },
         ],
       },
       SessionStart: {
         matcher: 'startup|clear|compact',
-        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'session-start.js')}`, timeout: 15 }],
+        hooks: [{ type: 'command', command: hookCommand('session-start.js'), timeout: 15 }],
       },
       PreToolUse: {
         matcher: 'Bash|Agent',
-        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'subagent-context.js')}`, timeout: 15 }],
+        hooks: [{ type: 'command', command: hookCommand('subagent-context.js'), timeout: 15 }],
       },
       // Opt-in session guards (templates/hooks/session-guards.js): records a
       // failed Bash command only when CCG_GUARDS is set, else exits at once.
       PostToolUseFailure: {
         matcher: 'Bash',
-        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'session-guards.js')}`, timeout: 5 }],
+        hooks: [{ type: 'command', command: hookCommand('session-guards.js'), timeout: 5 }],
       },
     }
 
