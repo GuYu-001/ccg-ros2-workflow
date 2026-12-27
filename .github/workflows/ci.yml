@@ -39,6 +39,28 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Dev tools use a current Node 20 patch. The distributed CLI must also
+      # load on the first 20.x runtime, including all transitive dependencies.
+      - name: Install the packed CLI in a clean prefix
+        if: matrix.node-version == 20
+        run: |
+          tgz=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          npm install --ignore-scripts --no-fund --no-audit --prefix "$RUNNER_TEMP/consumer" "$RUNNER_TEMP/$tgz"
+
+      - uses: actions/setup-node@v4
+        if: matrix.node-version == 20
+        with:
+          node-version: '20.0.0'
+
+      - name: Smoke test the packed CLI on minimum Node
+        if: matrix.node-version == 20
+        run: |
+          export HOME="$RUNNER_TEMP/smoke-home"
+          mkdir -p "$HOME"
+          cli="$RUNNER_TEMP/consumer/node_modules/ccg-ros2-workflow/bin/ccg.mjs"
+          node "$cli" --version
+          node "$cli" backup list --json | node -e 'const report = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!Array.isArray(report.backups)) process.exit(1)'
+
   go-build:
     runs-on: ubuntu-latest
     strategy:
