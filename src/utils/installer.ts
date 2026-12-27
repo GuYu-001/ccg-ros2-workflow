@@ -91,6 +91,7 @@ interface InstallConfig {
     grokModel?: string
     kimiModel?: string
     opencodeModel?: string
+    models?: import('./backend-models').RoutingModelFields['models']
   }
   liteMode: boolean
   mcpProvider: string
@@ -1107,6 +1108,7 @@ export async function installWorkflows(
       grokModel?: string
       kimiModel?: string
       opencodeModel?: string
+      models?: import('./backend-models').RoutingModelFields['models']
     }
     liteMode?: boolean
     mcpProvider?: string

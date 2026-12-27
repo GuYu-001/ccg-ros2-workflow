@@ -108,6 +108,9 @@ function answerInitQuestions(overrides: Record<string, any> = {}) {
       url: 'https://gateway.example.test', key: 'custom-test-key',
       selectedFrontend: 'codex', selectedBackend: 'opencode',
       selectedOpencodeModel: questions[0].default,
+      modelChoice: questions[0].default,
+      effortChoice: questions[0].default,
+      reviewEffortChoice: questions[0].default,
       perfMode: 'standard', versionMode: 'v3', skillsMode: 'legacy', action: 'confirm',
       ...overrides,
     }
@@ -253,12 +256,12 @@ describe('Antigravity compatibility at the end of noninteractive init', () => {
 describe('API configuration during init', () => {
   it('reports a lagging preset at init without calling it a failed download', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    mocks.install.mockResolvedValue({ success: true, binVersionMismatch: true, binaryVersion: '5.15.0', installedCommands: ['go'], installedPrompts: [], errors: [] })
+    mocks.install.mockResolvedValue({ success: false, binVersionMismatch: true, binaryVersion: '5.15.0', installedCommands: ['go'], installedPrompts: [], errors: ['stale preset'] })
     await init({ skipPrompt: true, skipMcp: true, force: true, installDir: '/tmp/ccg-init-test' })
-    expect(warn.mock.calls.flat().join(' ')).toMatch(/5\.15\.0.*expected 5\.16\.1.*ccg-ros2-workflow update/)
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/5\.15\.0.*expected 5\.17\.0-ros2\.1.*ccg-ros2-workflow update/)
     expect(warn.mock.calls.flat().join(' ')).toContain('https://github.com/GuYu-001/ccg-ros2-workflow/releases/tag/preset')
     expect(showBinaryDownloadWarning).not.toHaveBeenCalled()
-    expect(process.exitCode).not.toBe(1)
+    expect(process.exitCode).toBe(1)
   })
 
   it('prints download help before returning from an installation with a failed binary', async () => {
@@ -433,5 +436,25 @@ describe('OpenCode model input', () => {
   })
   it.each(['model-only', 'provider/model name', 'provider/model;touch', 'provider/$(id)', 'provider/`id`', 'provider/model\nnext'])('rejects %j', (value) => {
     expect(validateOpencodeModel(value)).not.toBe(true)
+  })
+})
+
+describe('per-backend model and effort during init', () => {
+  it('asks model, effort and review effort once per distinct backend and saves them', async () => {
+    answerInitQuestions({ selectedFrontend: 'codex', selectedBackend: 'codex', modelChoice: 'gpt-6.2-astra', effortChoice: 'high', reviewEffortChoice: 'xhigh' })
+    await init({ skipMcp: true, force: true, installDir: '/tmp/ccg-init-test' })
+    const asked = mocks.prompt.mock.calls.flatMap(([questions]) => questions).map(q => q.name)
+    expect(asked.filter(n => n === 'modelChoice')).toHaveLength(1)
+    const routing = mocks.writeConfig.mock.calls[0][0].routing
+    expect(routing.models.codex).toEqual({ model: 'gpt-6.2-astra', effort: 'high', reviewEffort: 'xhigh' })
+    const command = injectConfigVariables('w --backend {{BACKEND_PRIMARY}} {{MODEL_FLAGS}}-', mocks.install.mock.calls[0][3])
+    expect(command).toBe('w --backend codex --model codex=gpt-6.2-astra --effort codex=high --review-effort codex=xhigh -')
+  })
+
+  it('does not ask for models when both roles are Claude Code (no wrapper calls)', async () => {
+    answerInitQuestions({ selectedFrontend: 'claude', selectedBackend: 'claude' })
+    await init({ skipMcp: true, force: true, installDir: '/tmp/ccg-init-test' })
+    const asked = mocks.prompt.mock.calls.flatMap(([questions]) => questions).map(q => q.name)
+    expect(asked).not.toContain('modelChoice')
   })
 })
