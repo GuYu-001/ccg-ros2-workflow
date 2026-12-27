@@ -126,6 +126,20 @@ describe('shipped templates', () => {
   const files = (p: string): string[] => statSync(p).isDirectory() ? readdirSync(p).flatMap(f => files(join(p, f))) : [p]
   const all = roots.flatMap(r => files(join(PACKAGE_ROOT, r))).filter(f => f.endsWith('.md'))
 
+  it.each(['spec-review', 'spec-impl'])('loads both ROS2 reviewer roles for %s so review effort applies', (name) => {
+    const template = readFileSync(join(PACKAGE_ROOT, 'templates/commands', name + '.md'), 'utf-8')
+    const routing = {
+      frontend: { primary: 'antigravity' }, backend: { primary: 'codex' },
+      models: { codex: { reviewEffort: 'high' }, antigravity: { reviewEffort: 'medium' } },
+    }
+    const output = injectConfigVariables(template, { routing })
+    for (const [backend, effort] of [['codex', 'high'], ['antigravity', 'medium']]) {
+      const call = output.split('\n').find(line => line.includes('--backend ' + backend + ' ') && line.includes('ROLE_FILE:'))
+      expect(call).toContain('--review-effort ' + backend + '=' + effort)
+      expect(call).toContain("\\nROLE_FILE: ~/.claude/.ccg/prompts/" + backend + '/reviewer.md\\n')
+    }
+  })
+
   it('every wrapper call line carries {{MODEL_FLAGS}} and no per-backend placeholder remains', () => {
     const missing: string[] = []
     for (const file of all) {
