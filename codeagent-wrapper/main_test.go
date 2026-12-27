@@ -905,6 +905,8 @@ func TestRunCodexTask_ForcesStopAfterCompletion(t *testing.T) {
 	}
 	defer resetTestHooks()
 	forceKillDelay.Store(0)
+	// Exercise the completion timer independently of the 5s production grace period.
+	t.Setenv("CODEAGENT_POST_MESSAGE_DELAY", "1")
 
 	fake := newFakeCmd(fakeCmdConfig{
 		StdoutPlan: []fakeStdoutEvent{
@@ -944,6 +946,8 @@ func TestRunCodexTask_DoesNotTerminateBeforeThreadCompleted(t *testing.T) {
 	}
 	defer resetTestHooks()
 	forceKillDelay.Store(0)
+	// Exercise the completion timer independently of the 5s production grace period.
+	t.Setenv("CODEAGENT_POST_MESSAGE_DELAY", "1")
 
 	fake := newFakeCmd(fakeCmdConfig{
 		StdoutPlan: []fakeStdoutEvent{
