@@ -94,6 +94,38 @@ def get_active_task(root):
     return None
 
 
+def _resolve_exe(name):
+    """Absolute path of `name`, taken only from the absolute entries on PATH.
+
+    The current directory is never consulted: on Windows a bare program name
+    is looked up in the cwd (the project) first, so a cloned repo shipping its
+    own git.exe would run on every prompt. Empty/relative PATH entries mean
+    "cwd" on POSIX, so they are skipped too. Windows: .exe/.com only.
+    """
+    exts = (".exe", ".com") if os.name == "nt" else ("",)
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if not entry or not os.path.isabs(entry):
+            continue
+        for ext in exts:
+            cand = os.path.join(entry, name + ext)
+            if os.path.isfile(cand) and (os.name == "nt" or os.access(cand, os.X_OK)):
+                return cand
+    return None
+
+
+def _run_git(root, args):
+    """Run git by absolute path, without a shell, outside the cwd search path."""
+    git = _resolve_exe("git")
+    if not git:
+        raise FileNotFoundError("git")
+    env = dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
+    return subprocess.run(
+        [git] + args, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
+        env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
 def detect_progress(root):
     """Detect what Codex has done so far in this session."""
     signals = {
@@ -104,10 +136,7 @@ def detect_progress(root):
         "high_risk_files": False,
     }
     try:
-        status = subprocess.run(
-            ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
-            cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2
-        )
+        status = _run_git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
         records = iter(status.stdout.split("\0"))
         for record in records:
             if not record:
@@ -123,10 +152,7 @@ def detect_progress(root):
 
         if signals["has_dirty_files"]:
             for scope in ([], ["--cached"]):
-                diff = subprocess.run(
-                    ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=0"] + scope,
-                    cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2
-                )
+                diff = _run_git(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=0"] + scope)
                 for line in diff.stdout.splitlines():
                     if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
                         signals["changed_lines"] += 1

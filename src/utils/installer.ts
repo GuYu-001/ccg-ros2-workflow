@@ -1022,6 +1022,25 @@ async function installHookScripts(ctx: InstallContext): Promise<void> {
   }
 }
 
+/** Preserve user handlers even when they share a matcher with CCG. */
+function stripCcgHooks(groups: Record<string, unknown>[]) {
+  const kept: Record<string, unknown>[] = []
+  let firstIdx = -1
+  for (const group of groups) {
+    if (!Array.isArray(group?.hooks)) {
+      kept.push(group)
+      continue
+    }
+    const hooks = group.hooks.filter(h => typeof h?.command !== 'string' || !/hooks[\\/]ccg[\\/]/.test(h.command))
+    if (hooks.length === group.hooks.length) kept.push(group)
+    else {
+      if (firstIdx < 0) firstIdx = kept.length
+      if (hooks.length) kept.push({ ...group, hooks })
+    }
+  }
+  return { kept, firstIdx }
+}
+
 /**
  * Register CCG hooks in ~/.claude/settings.json.
  * Merges with existing hooks — does not overwrite user's other hooks.
@@ -1031,50 +1050,39 @@ async function registerHooksInSettings(ctx: InstallContext): Promise<void> {
   const hooksDir = join(ctx.installDir, 'hooks', 'ccg')
 
   try {
-    let settings: Record<string, unknown> = {}
-    if (await fs.pathExists(settingsPath)) {
-      try {
-        settings = JSON.parse(await fs.readFile(settingsPath, 'utf-8'))
-      }
-      catch {
-        settings = {}
-      }
-    }
-
+    const settings = await fs.pathExists(settingsPath) ? await fs.readJson(settingsPath) : {}
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)
+      || ('hooks' in settings && (!settings.hooks || typeof settings.hooks !== 'object' || Array.isArray(settings.hooks))))
+      throw new Error('Invalid settings or hooks, original preserved')
     const hooks = (settings.hooks || {}) as Record<string, unknown[]>
 
+    // Claude Code reads `timeout` in SECONDS (default 600). Releases before
+    // 3.8.0 wrote 10000/5000/15000 here, i.e. hours; the loop below replaces
+    // those entries on reinstall/update.
     const ccgHookDefs = {
       UserPromptSubmit: {
         hooks: [
-          { type: 'command', command: `node ${join(hooksDir, 'workflow-state.js')}`, timeout: 10000 },
-          { type: 'command', command: `node ${join(hooksDir, 'skill-router.js')}`, timeout: 5000 },
+          { type: 'command', command: `node ${join(hooksDir, 'workflow-state.js')}`, timeout: 10 },
+          { type: 'command', command: `node ${join(hooksDir, 'skill-router.js')}`, timeout: 5 },
         ],
       },
       SessionStart: {
         matcher: 'startup|clear|compact',
-        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'session-start.js')}`, timeout: 15000 }],
+        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'session-start.js')}`, timeout: 15 }],
       },
       PreToolUse: {
         matcher: 'Bash|Agent',
-        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'subagent-context.js')}`, timeout: 15000 }],
+        hooks: [{ type: 'command', command: `node ${join(hooksDir, 'subagent-context.js')}`, timeout: 15 }],
       },
     }
 
     for (const [event, def] of Object.entries(ccgHookDefs)) {
-      const eventHooks = (hooks[event] || []) as Record<string, unknown>[]
-      const ccgCommand = (def.hooks[0] as Record<string, unknown>).command as string
-      const existingIdx = eventHooks.findIndex((h) => {
-        const hHooks = (h.hooks || []) as Record<string, unknown>[]
-        return hHooks.some(hh => typeof hh.command === 'string' && hh.command.includes('hooks/ccg/'))
-      })
-
-      if (existingIdx >= 0) {
-        eventHooks[existingIdx] = def
-      }
-      else {
-        eventHooks.push(def)
-      }
-      hooks[event] = eventHooks
+      if (event in hooks && !Array.isArray(hooks[event])) throw new Error(`Invalid hooks for ${event}, original preserved`)
+      const eventHooks = (hooks[event] ?? []) as Record<string, unknown>[]
+      // Drop every CCG entry (duplicates included), keep the first one's slot.
+      const { kept, firstIdx } = stripCcgHooks(eventHooks)
+      kept.splice(firstIdx >= 0 ? firstIdx : kept.length, 0, def)
+      hooks[event] = kept
     }
 
     settings.hooks = hooks
@@ -1336,15 +1344,11 @@ export async function uninstallWorkflows(installDir: string, options?: { preserv
       const settings = JSON.parse(await fs.readFile(settingsPath, 'utf-8')) as Record<string, any>
       const hooks = settings.hooks as Record<string, any[]> | undefined
       if (hooks && typeof hooks === 'object') {
-        const isCcgEntry = (h: any): boolean => {
-          const hHooks = (h?.hooks || []) as any[]
-          return hHooks.some(hh => typeof hh?.command === 'string' && /hooks[\\/]ccg[\\/]/.test(hh.command))
-        }
         let modified = false
         for (const event of Object.keys(hooks)) {
           const arr = Array.isArray(hooks[event]) ? hooks[event] : []
-          const filtered = arr.filter(h => !isCcgEntry(h))
-          if (filtered.length !== arr.length) {
+          const { kept: filtered, firstIdx } = stripCcgHooks(arr)
+          if (firstIdx >= 0) {
             modified = true
             if (filtered.length === 0) delete hooks[event]
             else hooks[event] = filtered

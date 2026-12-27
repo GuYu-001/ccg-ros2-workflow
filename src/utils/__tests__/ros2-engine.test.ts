@@ -28,6 +28,14 @@ describe('ROS2 go engine templates', () => {
     for (const signal of ['package.xml', 'colcon list', '*.launch.py', 'native', 'legacy']) expect(go).toContain(signal)
   })
 
+  it.each(['guided-develop', 'full-collaborate'])('%s passes only flags to parallel and uses the project cwd in quoted input', (name) => {
+    const line = read(`engine/strategies/${name}.md`).split('\n').find(l => l.includes('--parallel --backend'))!
+    const [args, tasks] = line.split("<<'PARALLEL_EOF'")
+    expect(args).not.toContain('$WORKDIR')
+    expect(tasks).not.toContain('$WORKDIR')
+    expect(tasks.match(/workdir: \.\\n/g)).toHaveLength(3)
+  })
+
   it('keeps existing development phase ids and appends deployment before terminal archiving', () => {
     for (const [strategy, phase] of [['full-collaborate', '6-final'], ['guided-develop', '6-verify']]) {
       const text = read(`engine/strategies/${strategy}.md`)

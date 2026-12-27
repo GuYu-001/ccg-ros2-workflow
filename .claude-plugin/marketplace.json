@@ -11,7 +11,7 @@
   "plugins": [
     {
       "name": "ccg",
-      "source": ".",
+      "source": "./templates/skills",
       "description": "Six ROS2 domain skills, engineering references, scrapling, verify-* quality gates, and gen-docs. Invoked as /ccg:<skill>.",
       "version": "3.7.6-ros2.1",
       "category": "workflow",
@@ -20,6 +20,20 @@
         "ros2",
         "robotics",
         "code-review"
+      ],
+      "author": {
+        "name": "GuYu-001",
+        "url": "https://github.com/GuYu-001"
+      },
+      "homepage": "https://github.com/GuYu-001/ccg-ros2-workflow",
+      "repository": "https://github.com/GuYu-001/ccg-ros2-workflow",
+      "license": "MIT",
+      "skills": [
+        "./",
+        "./scrapling",
+        "./tools",
+        "./domains",
+        "./orchestration"
       ]
     }
   ]
