@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Make wrapper authorization opt-in with `init --allow-wrapper`. Track ownership and revoke unchanged grants on uninstall. Provide explicit cleanup for historical wildcard rules.
 - Preserve custom commands and edited skill files during updates. Report real command names, selected skills and local workflow upgrades. Recognize equivalent Hook paths in `doctor`.
 - Clarify timeout units in wrapper `5.17.0-ros2.2` and distribute new binaries under versioned preset tags so older installers retain their original download.
+- Preserve final backend messages when a fast process exits before output parsing finishes. Bound the wait when child processes keep the pipe open.
 - Check all six preset checksums before publication. Check the public npm tarball, provenance metadata, source commit and `latest` tag after publication. Build documentation when GitHub Pages is disabled.
 
 ## [3.8.0-ros2.1] - 2026-12-27

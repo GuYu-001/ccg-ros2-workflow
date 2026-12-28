@@ -714,6 +714,51 @@ func TestFakeCmdInfra(t *testing.T) {
 	})
 }
 
+func TestBackendStdoutSurvivesFastProcessExit(t *testing.T) {
+	if os.Getenv("CCG_TEST_STDOUT_CHILD") == "1" {
+		fmt.Print("final backend output")
+		os.Exit(0)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(self, "-test.run=^TestBackendStdoutSurvivesFastProcessExit$")
+	child.Env = append(os.Environ(), "CCG_TEST_STDOUT_CHILD=1")
+	cmd := &realCmd{cmd: child}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Force the ordering that used to close an unread stdout descriptor.
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(out)
+	if err != nil || string(got) != "final backend output" {
+		t.Fatalf("after wait: %q, %v", got, err)
+	}
+}
+
+func TestRunCodexTask_DrainsLastMessageAfterWait(t *testing.T) {
+	defer resetTestHooks()
+	fake := newFakeCmd(fakeCmdConfig{
+		StdoutPlan: []fakeStdoutEvent{
+			{Data: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n"},
+			{Delay: stdoutDrainTimeout / 5, Data: `{"type":"item.completed","item":{"type":"agent_message","text":"final"}}` + "\n"},
+		},
+	})
+	newCommandRunner = func(context.Context, string, ...string) commandRunner { return fake }
+	result := runCodexTask(TaskSpec{Task: "ignored"}, false, 5)
+	if result.ExitCode != 0 || result.Message != "final" {
+		t.Fatalf("lost last message after wait: %+v", result)
+	}
+}
+
 func TestRunCodexTask_WaitBeforeParse(t *testing.T) {
 	defer resetTestHooks()
 
@@ -3756,6 +3801,7 @@ func TestRun_LoggerRemovedOnSignal(t *testing.T) {
 
 	scriptPath := filepath.Join(tempDir, "sleepy-codex.sh")
 	script := `#!/bin/sh
+: > "$0.ready"
 printf '%s\n' '{"type":"thread.started","thread_id":"sig-thread"}'
 sleep 2
 printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"late"}}'`
@@ -3772,15 +3818,22 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"l
 	exitCh := make(chan int, 1)
 	go func() { exitCh <- run() }()
 
-	deadline := time.Now().Add(1 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(logPath); err == nil {
+	// The log is created before signal.NotifyContext. Only signal this test
+	// process once the backend has actually started under that context.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(scriptPath + ".ready"); err == nil {
 			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("backend did not signal readiness")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
 
 	var exitCode int
 	select {

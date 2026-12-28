@@ -71,7 +71,8 @@ type processHandle interface {
 
 // realCmd implements commandRunner using exec.Cmd
 type realCmd struct {
-	cmd *exec.Cmd
+	cmd          *exec.Cmd
+	stdoutWriter *os.File
 }
 
 func (r *realCmd) Start() error {
@@ -81,6 +82,11 @@ func (r *realCmd) Start() error {
 	// Give the backend its own process group so nested wrapper sessions can't
 	// signal each other (issue #151). No-op on Windows.
 	isolateProcessGroup(r.cmd)
+	if r.stdoutWriter != nil {
+		// Drop the parent's copy on success and on start failure. The child
+		// holds its own descriptor, so the parser sees EOF when it exits.
+		defer r.stdoutWriter.Close()
+	}
 	return r.cmd.Start()
 }
 
@@ -95,7 +101,18 @@ func (r *realCmd) StdoutPipe() (io.ReadCloser, error) {
 	if r.cmd == nil {
 		return nil, errors.New("command is nil")
 	}
-	return r.cmd.StdoutPipe()
+	if r.cmd.Stdout != nil || r.cmd.Process != nil {
+		return nil, errors.New("stdout already set or process already started")
+	}
+	// exec.Cmd.StdoutPipe is closed by Wait. The wrapper waits concurrently
+	// with parsing, so own the read end until the parser drains it.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	r.cmd.Stdout = writer
+	r.stdoutWriter = writer
+	return reader, nil
 }
 
 func (r *realCmd) StdinPipe() (io.WriteCloser, error) {
@@ -1084,8 +1101,24 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 		stdoutReader = io.TeeReader(stdout, stdoutLogger)
 	}
 
-	// Start parse goroutine BEFORE starting the command to avoid race condition
-	// where fast-completing commands close stdout before parser starts reading
+	logInfoFn(fmt.Sprintf("Starting %s with args: %s %s...", commandName, commandName, strings.Join(codexArgs[:min(5, len(codexArgs))], " ")))
+
+	if err := cmd.Start(); err != nil {
+		_ = stdout.Close()
+		if strings.Contains(err.Error(), "executable file not found") {
+			msg := fmt.Sprintf("%s command not found in PATH", commandName)
+			logErrorFn(msg)
+			result.ExitCode = 127
+			result.Error = attachStderr(msg)
+			return result
+		}
+		logErrorFn("Failed to start " + commandName + ": " + err.Error())
+		result.ExitCode = 1
+		result.Error = attachStderr("failed to start " + commandName + ": " + err.Error())
+		return result
+	}
+
+	// Begin streaming before waiting for the child or sending task input.
 	messageSeen := make(chan struct{}, 1)
 	completeSeen := make(chan struct{}, 1)
 	parseCh := make(chan parseResult, 1)
@@ -1180,22 +1213,6 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 		parseCh <- parseResult{message: msg, threadID: tid}
 	}()
 
-	logInfoFn(fmt.Sprintf("Starting %s with args: %s %s...", commandName, commandName, strings.Join(codexArgs[:min(5, len(codexArgs))], " ")))
-
-	if err := cmd.Start(); err != nil {
-		if strings.Contains(err.Error(), "executable file not found") {
-			msg := fmt.Sprintf("%s command not found in PATH", commandName)
-			logErrorFn(msg)
-			result.ExitCode = 127
-			result.Error = attachStderr(msg)
-			return result
-		}
-		logErrorFn("Failed to start " + commandName + ": " + err.Error())
-		result.ExitCode = 1
-		result.Error = attachStderr("failed to start " + commandName + ": " + err.Error())
-		return result
-	}
-
 	logInfoFn(fmt.Sprintf("Starting %s with PID: %d", commandName, cmd.Process().Pid()))
 	if logger != nil {
 		logInfoFn(fmt.Sprintf("Log capturing to: %s", logger.Path()))
@@ -1214,15 +1231,14 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 	go func() { waitCh <- cmd.Wait() }()
 
 	var (
-		waitErr              error
-		forceKillTimer       *forceKillTimer
-		ctxCancelled         bool
-		messageTimer         *time.Timer
-		messageTimerCh       <-chan time.Time
-		forcedAfterComplete  bool
-		terminated           bool
-		messageSeenObserved  bool
-		completeSeenObserved bool
+		waitErr             error
+		forceKillTimer      *forceKillTimer
+		ctxCancelled        bool
+		messageTimer        *time.Timer
+		messageTimerCh      <-chan time.Time
+		forcedAfterComplete bool
+		terminated          bool
+		drainReason         = stdoutCloseReasonDrain
 		// Fallback exit timer: ensures loop exits even if waitCh never returns
 		// This handles Windows edge case where child processes hold stdout handles
 		fallbackExitTimer   *time.Timer
@@ -1250,11 +1266,7 @@ waitLoop:
 			messageTimerCh = nil
 			if !terminated {
 				logWarnFn(fmt.Sprintf("%s output parsed; terminating lingering backend", commandName))
-				// FIX: Close stdout FIRST to unblock cmd.Wait() on Windows.
-				// On Windows, child processes may hold stdout handles open even after
-				// the main process is killed via taskkill. cmd.Wait() blocks until ALL
-				// stdout handles are closed. Closing stdout here ensures the parser
-				// goroutine receives EOF and cmd.Wait() can complete.
+				// Interrupt the parser even if descendants retain the write end.
 				closeWithReason(stdout, "messageTimer")
 				if timer := terminateCommandFn(cmd); timer != nil {
 					forceKillTimer = timer
@@ -1276,14 +1288,14 @@ waitLoop:
 			forcedAfterComplete = true
 			break waitLoop
 		case <-completeSeen:
-			completeSeenObserved = true
+			drainReason = stdoutCloseReasonWait
 			if messageTimer != nil {
 				continue
 			}
 			messageTimer = time.NewTimer(resolvePostMessageDelay())
 			messageTimerCh = messageTimer.C
 		case <-messageSeen:
-			messageSeenObserved = true
+			drainReason = stdoutCloseReasonWait
 		}
 	}
 
@@ -1310,31 +1322,23 @@ waitLoop:
 		forceKillTimer.Stop()
 	}
 
+	// The first message may be followed by a final answer or session metadata.
+	// Drain to EOF, bounded in case a descendant inherited the stdout handle.
 	var parsed parseResult
-	switch {
-	case ctxCancelled:
+	if ctxCancelled {
 		closeWithReason(stdout, stdoutCloseReasonCtx)
 		parsed = <-parseCh
-	case messageSeenObserved || completeSeenObserved:
-		closeWithReason(stdout, stdoutCloseReasonWait)
-		parsed = <-parseCh
-	default:
+	} else {
 		drainTimer := time.NewTimer(stdoutDrainTimeout)
 		defer drainTimer.Stop()
-
 		select {
 		case parsed = <-parseCh:
 			closeWithReason(stdout, stdoutCloseReasonWait)
-		case <-messageSeen:
-			messageSeenObserved = true
-			closeWithReason(stdout, stdoutCloseReasonWait)
-			parsed = <-parseCh
-		case <-completeSeen:
-			completeSeenObserved = true
-			closeWithReason(stdout, stdoutCloseReasonWait)
+		case <-ctx.Done():
+			closeWithReason(stdout, stdoutCloseReasonCtx)
 			parsed = <-parseCh
 		case <-drainTimer.C:
-			closeWithReason(stdout, stdoutCloseReasonDrain)
+			closeWithReason(stdout, drainReason)
 			parsed = <-parseCh
 		}
 	}

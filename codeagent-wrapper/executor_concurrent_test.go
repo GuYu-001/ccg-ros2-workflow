@@ -152,6 +152,34 @@ func (f *execFakeRunner) Process() processHandle {
 }
 
 func TestExecutorHelperCoverage(t *testing.T) {
+	t.Run("stdoutOnStartFailure", func(t *testing.T) {
+		cmd := &realCmd{cmd: exec.Command(filepath.Join(t.TempDir(), "missing-backend"))}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+		if _, err = cmd.StdoutPipe(); err == nil {
+			t.Fatal("second pipe would lose the original writer")
+		}
+		if cmd.Start() == nil {
+			t.Fatal("missing backend started")
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := io.ReadAll(out)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("parent writer stayed open after start failure")
+		}
+	})
+
 	t.Run("realCmdAndProcess", func(t *testing.T) {
 		rc := &realCmd{}
 		if err := rc.Start(); err == nil {
@@ -182,6 +210,7 @@ func TestExecutorHelperCoverage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StdoutPipe error: %v", err)
 		}
+		defer stdoutPipe.Close()
 		stdinPipe, err := rcProc.StdinPipe()
 		if err != nil {
 			t.Fatalf("StdinPipe error: %v", err)
