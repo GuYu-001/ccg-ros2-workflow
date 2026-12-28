@@ -2562,19 +2562,48 @@ func TestRunCodexTask_Timeout(t *testing.T) {
 	}
 }
 
+// Wait until the backend runs under signal.NotifyContext. Sending a signal
+// before registration can terminate the entire test process.
+func signalWhenReady(t *testing.T, ready string, sig os.Signal) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("backend did not signal readiness")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer self.Release()
+	if err := self.Signal(sig); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRunCodexTask_SignalHandling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX signal delivery")
+	}
 	defer resetTestHooks()
-	codexCommand = "sleep"
-	buildCodexArgsFn = func(cfg *Config, targetArg string) []string { return []string{"5"} }
+	defer signal.Reset(syscall.SIGINT, syscall.SIGTERM)
+	ready := filepath.Join(t.TempDir(), "ready")
+	codexCommand = "sh"
+	buildCodexArgsFn = func(cfg *Config, targetArg string) []string {
+		return []string{"-c", `: > "$1"; exec sleep 5`, "backend", ready}
+	}
 
 	resultCh := make(chan TaskResult, 1)
 	go func() { resultCh <- runCodexTask(TaskSpec{Task: "ignored"}, false, 5) }()
 
-	time.Sleep(200 * time.Millisecond)
-	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	signalWhenReady(t, ready, syscall.SIGTERM)
 
 	res := <-resultCh
-	signal.Reset(syscall.SIGINT, syscall.SIGTERM)
 
 	if res.ExitCode == 0 || res.Error == "" {
 		t.Fatalf("expected non-zero exit after signal, got %+v", res)
@@ -3784,6 +3813,9 @@ func TestRun_LoggerLifecycle(t *testing.T) {
 }
 
 func TestRun_LoggerRemovedOnSignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX signal delivery")
+	}
 	// Skip in CI due to unreliable signal delivery in containerized environments
 	if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
 		t.Skip("Skipping signal test in CI environment")
@@ -3818,22 +3850,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"l
 	exitCh := make(chan int, 1)
 	go func() { exitCh <- run() }()
 
-	// The log is created before signal.NotifyContext. Only signal this test
-	// process once the backend has actually started under that context.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(scriptPath + ".ready"); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("backend did not signal readiness")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
+	signalWhenReady(t, scriptPath+".ready", syscall.SIGINT)
 
 	var exitCode int
 	select {

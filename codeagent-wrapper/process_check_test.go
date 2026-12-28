@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+func runProcessCheckCoverage(t *testing.T) {
+	t.Run("TestIsProcessRunning", TestIsProcessRunning)
+	t.Run("TestGetProcessStartTimeReadsProcStat", TestGetProcessStartTimeReadsProcStat)
+	t.Run("TestGetProcessStartTimeInvalidData", TestGetProcessStartTimeInvalidData)
+	t.Run("TestGetBootTimeParsesBtime", TestGetBootTimeParsesBtime)
+	t.Run("TestGetBootTimeInvalidData", TestGetBootTimeInvalidData)
+}
+
 func TestIsProcessRunning(t *testing.T) {
 	t.Run("current process", func(t *testing.T) {
 		if !isProcessRunning(os.Getpid()) {
