@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clarify timeout units in wrapper `5.17.0-ros2.2` and distribute new binaries under versioned preset tags so older installers retain their original download.
 - Preserve final backend messages when a fast process exits before output parsing finishes. Bound the wait when child processes keep the pipe open.
 - Read complete Hook events across pipe writes so long commands and split UTF-8 prompts reach guards and skill routing.
+- Synchronize Web UI startup and session snapshots. Stop active event streams without closing a channel twice.
 - Check all six preset checksums before publication. Check the public npm tarball, provenance metadata, source commit and `latest` tag after publication. Build documentation when GitHub Pages is disabled.
 
 ## [3.8.0-ros2.1] - 2026-12-27

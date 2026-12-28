@@ -926,22 +926,21 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 		codexArgs = argsBuilder(cfg, targetArg)
 	}
 
-	// Start WebServer for this task (single-panel, random port, short-lived)
-	// Skip in lite mode for better performance
+	// Capture the shared listener once for this task and its callbacks.
+	var webServer *WebServer
 	var webSessionID string
-	if !liteMode && globalWebServer == nil {
-		globalWebServer = NewWebServer(cfg.Backend)
-		if err := globalWebServer.Start(); err != nil {
-			logWarn(fmt.Sprintf("Failed to start web server: %v", err))
-		}
+	if !liteMode {
+		webServer = sharedWebServer(cfg.Backend)
 	}
 
 	// Generate a unique session ID for WebServer tracking
-	if !liteMode && globalWebServer != nil {
+	if webServer != nil {
 		randBytes := make([]byte, 4)
 		rand.Read(randBytes)
 		webSessionID = fmt.Sprintf("%s-%d-%s", cfg.Backend, time.Now().UnixMilli(), hex.EncodeToString(randBytes))
-		globalWebServer.StartSession(webSessionID, cfg.Backend, taskSpec.Task)
+		webServer.StartSession(webSessionID, cfg.Backend, taskSpec.Task)
+		// Also finish on setup errors or EOF without a completion event.
+		defer webServer.EndSession(webSessionID, cfg.Backend)
 	}
 
 	prefixMsg := func(msg string) string {
@@ -1125,11 +1124,11 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 
 	// Create onContent callback for streaming to WebServer
 	var onContentCallback func(content, contentType string)
-	if globalWebServer != nil && webSessionID != "" {
+	if webServer != nil {
 		sessionID := webSessionID
 		backendName := cfg.Backend
 		onContentCallback = func(content, contentType string) {
-			globalWebServer.SendContentWithType(sessionID, backendName, content, contentType)
+			webServer.SendContentWithType(sessionID, backendName, content, contentType)
 		}
 	}
 
@@ -1184,8 +1183,8 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 			case completeSeen <- struct{}{}:
 			default:
 			}
-			if globalWebServer != nil && webSessionID != "" {
-				globalWebServer.EndSession(webSessionID, cfg.Backend)
+			if webServer != nil {
+				webServer.EndSession(webSessionID, cfg.Backend)
 			}
 			parseCh <- parseResult{message: msg, threadID: tid, failure: failure}
 			return
@@ -1202,8 +1201,8 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 			default:
 			}
 			// Notify WebServer that session is complete
-			if globalWebServer != nil && webSessionID != "" {
-				globalWebServer.EndSession(webSessionID, cfg.Backend)
+			if webServer != nil {
+				webServer.EndSession(webSessionID, cfg.Backend)
 			}
 		}, onContentCallback, onProgressCallback, onSessionStartedCallback)
 		select {

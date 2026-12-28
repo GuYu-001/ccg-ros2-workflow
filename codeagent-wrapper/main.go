@@ -60,9 +60,6 @@ var (
 
 var forceKillDelay atomic.Int32
 
-// globalWebServer is the SSE web server for live streaming output
-var globalWebServer *WebServer
-
 func init() {
 	forceKillDelay.Store(5) // seconds - default value
 }
@@ -152,11 +149,7 @@ func run() (exitCode int) {
 		if logger != nil {
 			logger.Flush()
 		}
-		// Shutdown WebServer if it was started
-		if globalWebServer != nil {
-			_ = globalWebServer.Stop()
-			globalWebServer = nil
-		}
+		stopWebServer()
 		if err := closeLogger(); err != nil {
 			fmt.Fprintf(os.Stderr, "ERROR: failed to close logger: %v\n", err)
 		}

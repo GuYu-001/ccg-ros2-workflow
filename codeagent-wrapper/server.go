@@ -74,6 +74,37 @@ type SessionState struct {
 	Done      bool      `json:"done"`
 }
 
+// Parallel tasks share one listener. Callbacks retain their own server
+// pointer even if the application has begun shutting that listener down.
+var (
+	webServerMu     sync.Mutex
+	globalWebServer *WebServer
+)
+
+func sharedWebServer(backend string) *WebServer {
+	webServerMu.Lock()
+	defer webServerMu.Unlock()
+	if globalWebServer == nil {
+		ws := NewWebServer(backend)
+		if err := ws.Start(); err != nil {
+			logWarn(fmt.Sprintf("Failed to start web server: %v", err))
+			return nil
+		}
+		globalWebServer = ws
+	}
+	return globalWebServer
+}
+
+func stopWebServer() {
+	webServerMu.Lock()
+	ws := globalWebServer
+	globalWebServer = nil
+	webServerMu.Unlock()
+	if ws != nil {
+		_ = ws.Stop()
+	}
+}
+
 // ContentEvent is sent to SSE clients
 type ContentEvent struct {
 	SessionID   string `json:"session_id"`
@@ -152,7 +183,8 @@ func (ws *WebServer) Stop() error {
 			close(ch)
 		}
 	}
-	ws.clients = make(map[string][]chan ContentEvent)
+	// A nil map prevents new subscriptions during Shutdown.
+	ws.clients = nil
 	ws.mu.Unlock()
 
 	return ws.server.Shutdown(ctx)
@@ -241,6 +273,9 @@ func (ws *WebServer) EndSession(sessionID, backend string) {
 	defer ws.mu.Unlock()
 
 	if session, ok := ws.sessions[sessionID]; ok {
+		if session.Done {
+			return
+		}
 		session.Done = true
 	}
 
@@ -522,9 +557,11 @@ func (ws *WebServer) generateIndexHTML() string {
 // handleSessions returns all active sessions
 func (ws *WebServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 	ws.mu.RLock()
-	sessions := make([]*SessionState, 0, len(ws.sessions))
+	// Snapshot values under the lock. Encoding pointers after unlocking
+	// would race with updates to Content and Done.
+	sessions := make([]SessionState, 0, len(ws.sessions))
 	for _, s := range ws.sessions {
-		sessions = append(sessions, s)
+		sessions = append(sessions, *s)
 	}
 	ws.mu.RUnlock()
 
@@ -556,6 +593,11 @@ func (ws *WebServer) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	// Register client
 	ws.mu.Lock()
+	if ws.clients == nil {
+		ws.mu.Unlock()
+		http.Error(w, "Server shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	ws.clients[sessionID] = append(ws.clients[sessionID], ch)
 	// Only send done state if session is already complete (no historical content)
 	if session, ok := ws.sessions[sessionID]; ok && session.Done {
@@ -567,7 +609,7 @@ func (ws *WebServer) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.mu.Unlock()
 
-	// Cleanup on disconnect
+	// Stop owns channel closure. A disconnected client just unsubscribes.
 	defer func() {
 		ws.mu.Lock()
 		clients := ws.clients[sessionID]
@@ -578,13 +620,15 @@ func (ws *WebServer) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		ws.mu.Unlock()
-		close(ch)
 	}()
 
 	// Stream events
 	for {
 		select {
-		case event := <-ch:
+		case event, ok := <-ch:
+			if !ok {
+				return
+			}
 			data, _ := json.Marshal(event)
 			fmt.Fprintf(w, "data: %s\n\n", data)
 			flusher.Flush()
