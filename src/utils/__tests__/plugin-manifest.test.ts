@@ -116,6 +116,7 @@ describe('plugin manifests — native marketplace install', () => {
   })
 
   it('publishes fork support links and plugin ownership', () => {
+    expect(pkg.repository).toEqual({ type: 'git', url: 'git+https://github.com/GuYu-001/ccg-ros2-workflow.git' })
     expect(pkg.homepage).toBe('https://github.com/GuYu-001/ccg-ros2-workflow#readme')
     expect(pkg.bugs.url).toBe('https://github.com/GuYu-001/ccg-ros2-workflow/issues')
     expect(entry.author).toEqual({ name: 'GuYu-001', url: 'https://github.com/GuYu-001' })
