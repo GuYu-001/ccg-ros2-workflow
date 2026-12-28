@@ -4,18 +4,19 @@
 
 'use strict';
 
-try {
+async function main() {
   const path = require('path');
   const fs = require('fs');
   const {
     findProjectRoot, getActiveTask, readFileSafe,
-    detectTechStack, getGitInfo, outputHook
+    detectTechStack, getGitInfo, outputHook, readHookInput
   } = require('./task-utils.js');
 
+  await readHookInput(false);
   const cwd = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const root = findProjectRoot(cwd);
 
-  if (!root) process.exit(0);
+  if (!root) return;
 
   const sections = [];
 
@@ -110,6 +111,6 @@ All /ccg:* commands available. Use /ccg:go for intelligent routing.
 
   const context = `<ccg-session>\n${sections.join('\n\n')}\n</ccg-session>`;
   outputHook('SessionStart', context);
-} catch {
-  process.exit(0);
 }
+
+main().catch(() => { /* fail open */ });

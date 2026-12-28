@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'pathe'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { PACKAGE_ROOT } from '../installer-template'
+import { injectHookConfig, PACKAGE_ROOT } from '../installer-template'
 
 const posixOnly = process.platform === 'win32' ? it.skip : it
 const HOOKS = ['task-utils.js', 'subagent-context.js', 'session-guards.js']
@@ -40,6 +40,59 @@ const pre = (command: string, extra: Record<string, string> = {}, sid = SID) =>
 const fail = (command: string, error: string, extra: Record<string, string> = {}, more: Record<string, unknown> = {}) =>
   run('session-guards.js', { hook_event_name: 'PostToolUseFailure', session_id: SID, tool_name: 'Bash', tool_input: { command }, error, ...more }, extra)
 const parse = (out: string) => JSON.parse(out).hookSpecificOutput as Record<string, unknown>
+
+// Delay the rest of the document across a UTF-8 character. A synchronous
+// read on a nonblocking stdin can see EAGAIN before the next chunk arrives.
+function splitInput(script: string, input: object, extra: Record<string, string> = {}): Promise<string> {
+  const bytes = Buffer.from(JSON.stringify(input))
+  const boundary = bytes.indexOf('双') + 1
+  expect(boundary).toBeGreaterThan(0)
+  return new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [join(hookDir, script)], {
+      env: baseEnv(extra), cwd: proj, encoding: 'utf8', timeout: 5000,
+    }, (error, stdout) => {
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(stdout)
+    })
+    const stdin = child.stdin!
+    stdin.on('error', reject)
+    stdin.write(bytes.subarray(0, boundary))
+    const timer = setTimeout(() => stdin.end(bytes.subarray(boundary)), 200)
+  })
+}
+
+describe('streamed hook input', () => {
+  it.each(['session-start.js', 'workflow-state.js'])('lets the host finish writing a large event to %s', async (script) => {
+    await copyFile(join(PACKAGE_ROOT, 'templates', 'hooks', script), join(hookDir, script))
+    const output = run(script, { prompt: '界'.repeat(350000) }, { HOME: root, USERPROFILE: root })
+    if (script === 'session-start.js') expect(parse(output).hookEventName).toBe('SessionStart')
+    else expect(output).toBe('')
+  })
+
+  it('evaluates the entire command before returning a guard decision', async () => {
+    const output = await splitInput('subagent-context.js', {
+      hook_event_name: 'PreToolUse', session_id: SID, tool_name: 'Bash', tool_input: { command: 'echo 双' + 'a'.repeat(9000) },
+    }, { CCG_GUARDS: 'long-command', CCG_GUARD_FORCE_LONG: '1', CCG_GUARD_MODE: 'block' })
+    expect(parse(output).permissionDecision).toBe('deny')
+  })
+
+  it('records a failure from a complete multi-part event only when enabled', async () => {
+    const env = { CCG_GUARDS: 'repeat-failure', CCG_GUARD_MAX_REPEAT: '1' }
+    const event = { hook_event_name: 'PostToolUseFailure', session_id: SID, tool_name: 'Bash', tool_input: { command: 'echo 双' }, error: 'failed' }
+    expect(await splitInput('session-guards.js', event)).toBe('')
+    expect(pre('echo 双', env)).toBe('')
+    expect(await splitInput('session-guards.js', event, env)).toBe('')
+    expect(pre('echo 双', env)).toContain('failed 1 times')
+  })
+
+  it('preserves a routing keyword split within a UTF-8 character', async () => {
+    const template = await readFile(join(PACKAGE_ROOT, 'templates', 'hooks', 'skill-router.js'), 'utf8')
+    await writeFile(join(hookDir, 'skill-router.js'), injectHookConfig(template, {}, root))
+    const output = await splitInput('skill-router.js', { prompt: '双模型审查' })
+    expect(parse(output).additionalContext).toContain('--backend codex')
+  })
+})
 
 async function activeTask() {
   const dir = join(proj, '.ccg', 'tasks', '001')

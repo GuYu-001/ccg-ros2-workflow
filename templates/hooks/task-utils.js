@@ -5,6 +5,18 @@
 const fs = require('fs');
 const path = require('path');
 
+// Hook hosts write JSON over a pipe. Wait for EOF without synchronously
+// reading a nonblocking descriptor, and decode split UTF-8 characters once.
+async function readHookInput(collect = true) {
+  if (process.stdin.isTTY) return '';
+  let input = '';
+  const stream = collect ? process.stdin.setEncoding('utf8') : process.stdin;
+  for await (const chunk of stream) {
+    if (collect) input += chunk;
+  }
+  return input;
+}
+
 function findProjectRoot(startDir) {
   let dir = startDir || process.cwd();
   for (let i = 0; i < 20; i++) {
@@ -231,6 +243,7 @@ function detectLoop(turns, threshold) {
 }
 
 module.exports = {
+  readHookInput,
   findProjectRoot,
   getActiveTask,
   isTerminalStatus,

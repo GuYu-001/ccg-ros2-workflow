@@ -132,12 +132,9 @@ Agent role: ${role}
   return { isTeamSpawn, injected: `<ccg-injected-context>\n${contextParts.join('\n\n')}\n</ccg-injected-context>` };
 }
 
-function main() {
+async function main() {
   const utils = require('./task-utils.js');
-  let inputData = '';
-  if (!process.stdin.isTTY) {
-    inputData = fs.readFileSync(0, 'utf-8');
-  }
+  const inputData = await utils.readHookInput();
   let parsed = null;
   try { parsed = JSON.parse(inputData); } catch { /* not JSON */ }
   const toolInput = parsed && typeof parsed === 'object' ? (parsed.tool_input || parsed.input || parsed) : {};
@@ -171,8 +168,4 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch {
-  process.exit(0);
-}
+main().catch(() => { /* fail open */ });

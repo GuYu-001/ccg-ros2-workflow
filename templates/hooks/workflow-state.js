@@ -6,19 +6,18 @@
 
 'use strict';
 
-try {
-  const { findProjectRoot, getActiveTask, outputHook, trackTurn, detectLoop } = require('./task-utils.js');
+async function main() {
+  const { findProjectRoot, getActiveTask, outputHook, trackTurn, detectLoop, readHookInput } = require('./task-utils.js');
 
+  await readHookInput(false);
   const cwd = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const root = findProjectRoot(cwd);
 
-  if (!root) process.exit(0);
+  if (!root) return;
 
   const task = getActiveTask(root);
 
-  if (!task) {
-    process.exit(0);
-  }
+  if (!task) return;
 
   const turns = trackTurn(task.dir, task.currentPhase, task.nextAction);
   const loop = detectLoop(turns, 3);
@@ -50,6 +49,6 @@ try {
   lines.push('</ccg-state>');
 
   outputHook('UserPromptSubmit', lines.join('\n'));
-} catch {
-  process.exit(0);
 }
+
+main().catch(() => { /* fail open */ });

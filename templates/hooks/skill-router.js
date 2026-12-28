@@ -5,17 +5,14 @@
 
 'use strict';
 
-try {
+async function main() {
   const fs = require('fs');
   const path = require('path');
-  const { outputHook } = require('./task-utils.js');
+  const { outputHook, readHookInput } = require('./task-utils.js');
   const routing = JSON.parse("{{HOOK_CONFIG_JSON}}");
 
   // Read hook input (contains user's message)
-  let inputData = '';
-  if (!process.stdin.isTTY) {
-    inputData = fs.readFileSync(0, 'utf-8');
-  }
+  const inputData = await readHookInput();
 
   // Extract user message from hook input
   let userMessage = '';
@@ -27,7 +24,7 @@ try {
     userMessage = inputData;
   }
 
-  if (!userMessage || userMessage.length < 5) process.exit(0);
+  if (!userMessage || userMessage.length < 5) return;
 
   const msgLower = userMessage.toLowerCase();
 
@@ -122,16 +119,16 @@ ${selected.map(invocation).join('\n\n')}
     }
 
     outputHook('UserPromptSubmit', actionInstructions);
-    process.exit(0);
+    return;
   }
 
   // ── Domain knowledge injection ──
-  if (routing.nativeSkills) process.exit(0);
-  if (matched.length === 0) process.exit(0);
+  if (routing.nativeSkills) return;
+  if (matched.length === 0) return;
 
   const skillsBase = path.join(routing.installDir, 'skills', 'ccg');
 
-  if (!fs.existsSync(skillsBase)) process.exit(0);
+  if (!fs.existsSync(skillsBase)) return;
 
   const injections = [];
   const maxContextChars = 8000;
@@ -149,11 +146,11 @@ ${selected.map(invocation).join('\n\n')}
     } catch { /* silent */ }
   }
 
-  if (injections.length === 0) process.exit(0);
+  if (injections.length === 0) return;
 
   const body = injections.join('\n\n---\n\n').slice(0, maxContextChars);
   const context = `<ccg-domain-knowledge>\n${body}\n</ccg-domain-knowledge>`;
   outputHook('UserPromptSubmit', context);
-} catch {
-  process.exit(0);
 }
+
+main().catch(() => { /* fail open */ });

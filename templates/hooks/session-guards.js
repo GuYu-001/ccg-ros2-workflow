@@ -279,11 +279,13 @@ function evaluatePreToolUse(input, env) {
   } catch { return null; }
 }
 
-function main() {
+async function main() {
   const cfg = parseGuardConfig(process.env);
-  if (!cfg || process.stdin.isTTY) return;
+  // Drain disabled events without retaining or parsing their contents.
+  const data = await require('./task-utils.js').readHookInput(Boolean(cfg));
+  if (!cfg || !data) return;
   let input = null;
-  try { input = JSON.parse(fs.readFileSync(0, 'utf-8')); } catch { return; }
+  try { input = JSON.parse(data); } catch { return; }
   if (!input || typeof input !== 'object' || input.hook_event_name !== 'PostToolUseFailure') return;
   recordFailure(input, cfg);
 }
@@ -296,6 +298,5 @@ module.exports = {
 };
 
 if (require.main === module) {
-  try { main(); } catch { /* fail open */ }
-  process.exit(0);
+  main().catch(() => { /* fail open */ });
 }
