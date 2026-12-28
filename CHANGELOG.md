@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [3.8.0-ros2.1] - Unreleased
+## [3.8.0-ros2.2] - Unreleased
 
-The following changes were integrated locally on 2026-12-27. The intermediate version numbers below identify development stages.
+- Remove the session-rewriting command and its files from the npm package, plugin and native caches. Migrate unchanged legacy entries when switching skill modes and flag files that need review.
+- Make wrapper authorization opt-in with `init --allow-wrapper`. Track ownership and revoke unchanged grants on uninstall. Provide explicit cleanup for historical wildcard rules.
+- Preserve custom commands and edited skill files during updates. Report real command names, selected skills and local workflow upgrades. Recognize equivalent Hook paths in `doctor`.
+- Clarify timeout units in wrapper `5.17.0-ros2.2` and distribute new binaries under versioned preset tags so older installers retain their original download.
+- Check all six preset checksums before publication. Check the public npm tarball, provenance metadata, source commit and `latest` tag after publication. Build documentation when GitHub Pages is disabled.
+
+## [3.8.0-ros2.1] - 2026-12-27
+
+Published to npm on 2026-12-27. Intermediate versions below identify development stages.
 
 ### Reliability and compatibility
 

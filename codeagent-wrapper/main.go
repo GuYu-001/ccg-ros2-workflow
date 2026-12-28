@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	version               = "5.17.0-ros2.1"
+	version               = "5.17.0-ros2.2"
 	defaultWorkdir        = "."
 	defaultTimeout        = 7200 // seconds (2 hours)
 	defaultCoverageTarget = 90.0
@@ -657,7 +657,9 @@ Options:
     "model:" and "effort:" lines, which win over the flags.
 
 Environment Variables:
-    CODEX_TIMEOUT              Timeout in milliseconds (default: 7200000)
+    CODEX_TIMEOUT              1-10000 seconds (default: 7200 seconds).
+                              Values above 10000 are legacy milliseconds,
+                              rounded down to whole seconds.
     CODEX_REQUIRE_APPROVAL     Require manual approval for file operations (default: false)
     CODEX_DISABLE_SKIP_GIT_CHECK  Disable skip-git-repo-check flag (default: false)
     CODEAGENT_ASCII_MODE       Use ASCII symbols instead of Unicode (PASS/WARN/FAIL)

@@ -37,16 +37,31 @@ it('requires an unprivileged preset check for both release tags and dry runs', (
   expect(step.if).toBeUndefined()
 })
 
-it.skipIf(process.platform === 'win32').each(['matching', 'stale', 'unavailable', 'unreadable', 'missing-sums', 'mismatch'])(
+it.skipIf(process.platform === 'win32').each(['matching', 'stale', 'unavailable', 'unreadable', 'missing-sums', 'mismatch', 'missing-windows', 'bad-arm64', 'duplicate'])(
   'runs the publish gate offline (asset: %s)', async (state) => {
     const dir = await fs.mkdtemp(join(tmpdir(), 'ccg-preset-'))
     try {
-      const url = 'https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset/codeagent-wrapper-linux-amd64'
-      const expected = state === 'matching' ? EXPECTED_BINARY_VERSION : '0.0.1'
+      const url = 'https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset-' + EXPECTED_BINARY_VERSION
+      const expected = state === 'stale' ? '0.0.1' : EXPECTED_BINARY_VERSION
       await fs.writeFile(join(dir, 'asset'), `#!/bin/sh\n[ "$1" = --version ] || exit 2\necho "codeagent-wrapper version ${expected}"\nexit ${state === 'unreadable' ? 1 : 0}\n`)
       const digest = createHash('sha256').update(await fs.readFile(join(dir, 'asset'))).digest('hex')
-      await fs.writeFile(join(dir, 'SHA256SUMS'), `${state === 'mismatch' ? '0'.repeat(64) : digest}  codeagent-wrapper-linux-amd64\n`)
-      await fs.writeFile(join(dir, 'curl'), `#!/bin/sh\nwhile [ "$#" -gt 0 ]; do case "$1" in -o) shift; dest="$1";; https:*) url="$1";; esac; shift; done\nif [ "$url" = '${url.slice(0, url.lastIndexOf('/'))}/SHA256SUMS' ]; then ${state === 'missing-sums' ? 'exit 22' : 'cp "$FIXTURE/SHA256SUMS" "$dest"'}; exit; fi\n[ "$url" = '${url}' ] || exit 2\n${state === 'unavailable' ? 'exit 22' : 'cp "$FIXTURE/asset" "$dest"'}\n`, { mode: 0o755 })
+      const assets = ['darwin', 'linux', 'windows'].flatMap(os => ['amd64', 'arm64'].map(arch =>
+        'codeagent-wrapper-' + os + '-' + arch + (os === 'windows' ? '.exe' : '')))
+      if (state === 'duplicate') assets.push(assets[0])
+      await fs.writeFile(join(dir, 'SHA256SUMS'), assets.map(name =>
+        (state === 'mismatch' ? '0'.repeat(64) : digest) + '  ' + name + '\n').join(''))
+      await fs.writeFile(join(dir, 'curl'), `#!/bin/sh
+while [ "$#" -gt 0 ]; do case "$1" in -o) shift; dest="$1";; https:*) url="$1";; esac; shift; done
+case "$url" in
+  '${url}/SHA256SUMS') ${state === 'missing-sums' ? 'exit 22' : 'cp "$FIXTURE/SHA256SUMS" "$dest"'}; exit;;
+  '${url}/codeagent-wrapper-'*) ;;
+  *) exit 2;;
+esac
+if [ "$url" = '${url}/codeagent-wrapper-windows-arm64.exe' ]; then
+  ${state === 'missing-windows' ? 'exit 22' : state === 'bad-arm64' ? 'echo corrupted > "$dest"; exit' : ':'}
+fi
+${state === 'unavailable' ? 'exit 22' : 'cp "$FIXTURE/asset" "$dest"'}
+`, { mode: 0o755 })
       const result = spawnSync('bash', ['.github/scripts/check-preset.sh'], {
         cwd: root, env: { ...process.env, FIXTURE: dir, PATH: dir + delimiter + process.env.PATH }, encoding: 'utf8',
       })
@@ -103,3 +118,77 @@ printf '%s/%s%s' "$GOOS" "$GOARCH" "$FAIL_PLATFORM" > "$2"
   }
   finally { await fs.remove(dir) }
 })
+it('keeps earlier wrapper releases and verifies downloads after a new upload', async () => {
+  const source = await fs.readFile(join(root, '.github/workflows/build-binaries.yml'), 'utf8')
+  expect(source).not.toMatch(/release delete|--clobber/)
+  expect(source).toContain('gh release create "$tag"')
+  expect(source).toContain('gh release download "$tag"')
+  expect(source).toContain('cmp artifacts/SHA256SUMS')
+})
+
+it('defaults manual npm runs to dry mode and never treats a generic conflict as a staged version', () => {
+  const steps = workflow.jobs.publish.steps
+  expect(workflow.on.workflow_dispatch.inputs.dry_run.default).toBe(true)
+  expect(workflow.jobs.publish.environment).toBe('npm-publish')
+  const command = steps.find((s: any) => s.name === 'Publish').run
+  expect(command).toContain('Cannot publish over previously staged version')
+  expect(command).not.toMatch(/\|code E409/)
+  expect(command).toContain('ENEEDAUTH')
+  expect(command).toContain('npm-publish')
+  expect(steps.some((s: any) => s.run?.includes('check-npm.mjs --published'))).toBe(true)
+})
+
+it.skipIf(process.platform === 'win32').each(['disabled', 'legacy', 'workflow', 'error'])(
+  'builds docs but only deploys to enabled Actions Pages (%s)', async (state) => {
+    const pages = parse(await fs.readFile(join(root, '.github/workflows/deploy-docs.yml'), 'utf8'))
+    const { build, deploy } = pages.jobs
+    const probe = build.steps.find((s: any) => s.id === 'availability')
+    expect(probe).toBeDefined()
+    expect(build.steps.find((s: any) => s.name === 'Build docs').if).toBeUndefined()
+    expect(deploy.if).toContain("needs.build.outputs.enabled == 'true'")
+    const dir = await fs.mkdtemp(join(tmpdir(), 'ccg-pages-'))
+    try {
+      await fs.writeFile(join(dir, 'gh'), `#!/bin/sh
+case "$*" in
+  *has_pages*) echo ${state === 'disabled' ? 'false' : 'true'};;
+  *build_type*) ${state === 'error' ? 'exit 1' : 'echo ' + state};;
+  *) exit 2;;
+esac
+`, { mode: 0o755 })
+      const output = join(dir, 'result')
+      const result = spawnSync('bash', ['-ec', probe.run], {
+        cwd: root, env: { ...process.env, GITHUB_REPOSITORY: 'org/project', GITHUB_OUTPUT: output, PATH: dir + delimiter + process.env.PATH }, encoding: 'utf8',
+      })
+      if (state === 'error') expect(result.status).not.toBe(0)
+      else {
+        expect(result.status).toBe(0)
+        expect(await fs.readFile(output, 'utf8')).toContain('enabled=' + (state === 'workflow'))
+      }
+    }
+    finally { await fs.remove(dir) }
+  })
+
+it.each(['valid', 'digest', 'version', 'tag', 'gitHead', 'provenance', 'bytes', 'url'])(
+  'checks registry content against the reviewed package (%s)', async (state) => {
+    const script = join(root, '.github/scripts/check-npm.mjs')
+    const { validateRelease } = await import(script)
+    const pack = { name: 'ccg-ros2-workflow', version: '3.8.0-ros2.2', integrity: 'sha512-sample' }
+    const gitHead = 'a'.repeat(40)
+    const url = 'https://registry.npmjs.org/' + pack.name + '/-/' + pack.name + '-' + pack.version + '.tgz'
+    const metadata = {
+      'dist-tags': { latest: state === 'tag' ? '3.8.0-ros2.1' : pack.version },
+      versions: {
+        [pack.version]: {
+          name: pack.name, version: state === 'version' ? '0.0.0' : pack.version, gitHead: state === 'gitHead' ? 'b'.repeat(40) : gitHead,
+          dist: {
+            integrity: state === 'digest' ? 'sha512-fake' : pack.integrity,
+            tarball: state === 'url' ? 'https://example.org/wrong.tgz' : url,
+            ...(state === 'provenance' ? {} : { attestations: { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } }),
+          },
+        },
+      },
+    }
+    const verify = () => validateRelease(metadata, pack, gitHead, state === 'bytes' ? 'sha512-corrupt' : pack.integrity)
+    if (state === 'valid') expect(verify()).toBe(url)
+    else expect(verify).toThrow()
+  })

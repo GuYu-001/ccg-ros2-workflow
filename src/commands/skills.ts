@@ -7,6 +7,7 @@ import { resolveSkillPaths } from '../utils/skill-manager'
 import { readCcgConfig, writeCcgConfig } from '../utils/config'
 import { snapshotSafe } from '../utils/backup'
 import { activateNativeSkills } from '../utils/skill-activation'
+import { cleanLegacySkills } from '../utils/legacy-skills'
 
 export interface SkillCommandOptions extends SkillManagerOptions { json?: boolean, installed?: boolean }
 
@@ -20,6 +21,7 @@ async function saveNativeSelection(selected: string[], options: SkillManagerOpti
   config.performance = { ...config.performance, skillsProfile: selected, skillsMode: 'native' }
   await writeCcgConfig(config)
   const notes = await activateNativeSkills({ installDir: dirname(defaults.nativeDir), names: selected })
+  notes.push(...await cleanLegacySkills(dirname(defaults.nativeDir), true))
   for (const note of notes) console.error(`Skills: ${note}`)
 }
 
@@ -58,7 +60,7 @@ export function registerSkillCommands(cli: CAC): void {
     .action(runSkillsCommand)
 }
 
-/** Changes only native entries recorded by this manager; legacy CCG skills remain intact. */
+/** Keep user changes when moving an existing framework to native skills. */
 export async function manageSkillsMenu(options: SkillManagerOptions = {}): Promise<void> {
   const answer = await inquirer.prompt<{ target: SkillTarget }>([{
     type: 'list', name: 'target', message: '选择 Skills 使用端', default: options.target ?? 'claude',

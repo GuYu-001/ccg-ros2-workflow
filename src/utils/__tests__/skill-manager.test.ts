@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getSkillCatalog, installedNames, installSkills, listSkills, removeSkills, resolveSkillPaths, syncSkills, updateSkills } from '../skill-manager'
 import type { SkillManagerOptions } from '../skill-manager'
+import { readTree, treeDigest } from '../skill-manager-files'
 
 let root: string
 let options: SkillManagerOptions
@@ -238,4 +239,52 @@ describe('ownership, update and atomic boundaries', () => {
     await removeSkills(['quality'], options)
     expect(await installedNames(options)).toEqual([])
   })
+})
+
+it.each(['install', 'remove'])('does not keep a shared retired snapshot after a partial %s', async (action) => {
+  await installSkills(action === 'install' ? ['design'] : ['design', 'quality'], options)
+  const state = await manifest()
+  const key = state.skills[0].snapshot
+  const path = join(options.storeDir!, 'snapshots', key)
+  await fs.mkdir(join(path, 'tree/tools/override-refusal'), { recursive: true })
+  const old = join(path, 'tree/tools/override-refusal/mine.txt')
+  await fs.writeFile(old, 'personal')
+  const digest = treeDigest(await readTree(path))
+  for (const item of state.skills) item.digest = digest
+  await fs.writeFile(join(options.storeDir!, 'manifest.json'), JSON.stringify(state))
+  options.version = 'fixture-2'
+  if (action === 'install') await installSkills(['quality'], options)
+  else await removeSkills(['quality'], options)
+  const selected = (await manifest()).skills
+  expect(selected.find((s: any) => s.name === 'design').snapshot).not.toBe(key)
+  expect(await fs.readFile(old, 'utf8')).toBe('personal')
+  expect((await listSkills(options)).filter(s => s.installed).every(s => s.healthy)).toBe(true)
+})
+
+it('excludes retired files even if a stale template tree still contains them', async () => {
+  await write('tools/override-refusal/SKILL.md', skill('hi'))
+  await write('tools/override-refusal/scripts/refusal_rewriter.js', '// old fixture')
+  expect(getSkillCatalog(options).map(s => s.name)).not.toContain('hi')
+  await expect(installSkills(['hi'], options)).rejects.toThrow('Unknown')
+  await installSkills(['quality'], options)
+  const store = join(options.storeDir!, 'snapshots', (await manifest()).skills[0].snapshot)
+  await expect(fs.stat(join(store, 'tree/tools/override-refusal'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it.each(['claude', 'codex'] as const)('retires a previously managed alias on %s while preserving other selections and personal edits', async (target) => {
+  options.target = target
+  await installSkills(['quality', 'design'], options)
+  const old = await manifest()
+  const item = old.skills.find((r: { name: string }) => r.name === 'design')
+  const original = join(options.nativeDir!, item.alias)
+  await fs.unlink(original)
+  // Simulate an older installation without executing or embedding the retired tool.
+  item.name = 'hi'
+  item.alias = 'ccg-hi'
+  item.target = join(options.storeDir!, 'snapshots', item.snapshot, 'entries/hi')
+  await fs.symlink(item.target, join(options.nativeDir!, item.alias), process.platform === 'win32' ? 'junction' : 'dir')
+  await fs.writeFile(join(options.storeDir!, 'manifest.json'), JSON.stringify(old))
+  expect(await updateSkills({ ...options, version: 'fixture-2' })).toEqual(['quality'])
+  expect(await fs.readdir(options.nativeDir!)).toEqual(['ccg-quality'])
+  expect((await listSkills(options)).find(s => s.installed)?.healthy).toBe(true)
 })

@@ -18,59 +18,7 @@ import type { RoutingModelFields } from '../utils/backend-models'
 import { pickModelFields, resolveBackendOptions } from '../utils/backend-models'
 import { PACKAGE_ROOT } from '../utils/installer-template'
 import { getSkillCatalog, installedNames, resolveSkillPaths, SKILL_MANIFEST_FILE } from '../utils/skill-manager'
-
-/**
- * Auto-approve codeagent-wrapper Bash commands in settings.json.
- *
- * All platforms use permissions.allow with wildcard pattern (v1.7.89+).
- * Old Hook-based approach and old permission entries are automatically cleaned up.
- */
-async function installHook(settingsPath: string): Promise<'permission'> {
-  let settings: Record<string, any> = {}
-  if (await fs.pathExists(settingsPath)) {
-    settings = await fs.readJSON(settingsPath)
-  }
-
-  // ── All platforms: permissions.allow approach (v1.7.89+) ──
-
-  // Remove old Hook if it exists (migration from ≤v1.7.88)
-  if (settings.hooks?.PreToolUse) {
-    const hookIdx = settings.hooks.PreToolUse.findIndex(
-      (h: any) => h.matcher === 'Bash' && h.hooks?.some((hh: any) => hh.command?.includes('codeagent-wrapper')),
-    )
-    if (hookIdx >= 0) {
-      settings.hooks.PreToolUse.splice(hookIdx, 1)
-      // Clean up empty arrays/objects
-      if (settings.hooks.PreToolUse.length === 0)
-        delete settings.hooks.PreToolUse
-      if (settings.hooks && Object.keys(settings.hooks).length === 0)
-        delete settings.hooks
-    }
-  }
-
-  // Remove old permission entry without leading wildcard (migration from ≤v1.7.88)
-  if (settings.permissions?.allow) {
-    const oldEntry = 'Bash(codeagent-wrapper*)'
-    const oldIdx = settings.permissions.allow.indexOf(oldEntry)
-    if (oldIdx >= 0) {
-      settings.permissions.allow.splice(oldIdx, 1)
-    }
-  }
-
-  // Add permissions.allow entry
-  if (!settings.permissions)
-    settings.permissions = {}
-  if (!settings.permissions.allow)
-    settings.permissions.allow = []
-
-  const permEntry = 'Bash(*codeagent-wrapper*)'
-  if (!settings.permissions.allow.includes(permEntry)) {
-    settings.permissions.allow.push(permEntry)
-  }
-
-  await fs.writeJSON(settingsPath, settings, { spaces: 2 })
-  return 'permission'
-}
+import { RETIRED_SKILL } from '../utils/skill-registry'
 
 /**
  * Write grok-search global prompt to ~/.claude/rules/ccg-grok-search.md
@@ -289,6 +237,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
     skillsProfile = await installedNames(skillPaths)
     selectedSkillsMode = 'native'
   }
+  skillsProfile = skillsProfile?.filter(name => name !== RETIRED_SKILL)
   if (requestedSkills !== undefined) {
     skillsProfile = requestedProfile
     selectedSkillsMode = 'native'
@@ -1019,6 +968,8 @@ export async function init(options: InitOptions = {}): Promise<void> {
     const installDir = options.installDir || join(homedir(), '.claude')
     const result = await installWorkflows(selectedWorkflows, installDir, options.force, {
       refreshTemplates: !options.skipPrompt,
+      allowWrapper: options.allowWrapper === true,
+      removeLegacyWrapperPermissions: options.removeLegacyWrapperPermissions === true,
       routing,
       liteMode,
       mcpProvider,
@@ -1036,6 +987,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
       skillsMode: selectedSkillsMode,
     })
 
+    for (const note of result.warnings ?? []) console.warn(ansis.yellow(note))
     if (result.binVersionMismatch) warnBinaryVersionMismatch(result.binaryVersion ?? null)
     else if (result.binInstalled === false) showBinaryDownloadWarning(join(installDir, 'bin'))
     if (!result.success) {
@@ -1097,7 +1049,7 @@ export async function init(options: InitOptions = {}): Promise<void> {
     }
 
     // ═══════════════════════════════════════════════════════
-    // Save settings.json: API config + Hook auto-approve
+    // Save API configuration without changing shell permissions.
     // ═══════════════════════════════════════════════════════
     const settingsPath = join(installDir, 'settings.json')
 
@@ -1118,21 +1070,6 @@ export async function init(options: InitOptions = {}): Promise<void> {
       settings.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
       settings.env.CLAUDE_CODE_ATTRIBUTION_HEADER = '0'
       settings.env.MCP_TIMEOUT = '60000'
-      // codeagent-wrapper permission allowlist
-      if (!settings.permissions)
-        settings.permissions = {}
-      if (!settings.permissions.allow)
-        settings.permissions.allow = []
-      // A single prefix rule covers every backend (and any future one) —
-      // enumerating them meant the default frontend was never auto-approved.
-      const wrapperPerms = [
-        'Bash(~/.claude/bin/codeagent-wrapper*)',
-        'Bash(*codeagent-wrapper*)',
-      ]
-      for (const perm of wrapperPerms) {
-        if (!settings.permissions.allow.includes(perm))
-          settings.permissions.allow.push(perm)
-      }
       await fs.writeJSON(settingsPath, settings, { spaces: 2 })
       console.log()
       console.log(`    ${ansis.green('✓')} API ${ansis.gray(`→ ${settingsPath}`)}`)
@@ -1154,11 +1091,6 @@ export async function init(options: InitOptions = {}): Promise<void> {
         console.log(`    ${ansis.yellow('!')} ${geminiApi.message}`)
       }
     }
-
-    // Always install codeagent-wrapper auto-approve via permissions.allow
-    await installHook(settingsPath)
-    console.log()
-    console.log(`    ${ansis.green('✓')} ${i18n.t('init:hooks.installed')} ${ansis.gray('(permissions.allow)')}`)
 
     // Install grok-search MCP if requested
     if (wantGrokSearch && (tavilyKey || firecrawlKey || grokApiUrl || grokApiKey)) {
@@ -1255,7 +1187,6 @@ export async function init(options: InitOptions = {}): Promise<void> {
       }
     }
 
-    // jq check removed — permissions.allow approach does not require jq
 
     // Show result summary
     console.log()
@@ -1282,19 +1213,21 @@ export async function init(options: InitOptions = {}): Promise<void> {
     }
 
     // Show installed skills
-    if (result.installedSkills && result.installedSkills > 0) {
+    if (result.installedSkills !== undefined) {
       console.log()
       console.log(ansis.cyan('  Skills:'))
-      console.log(`    ${ansis.green('✓')} ${result.installedSkills} skills installed (quality gates + multi-agent)`)
-      console.log(ansis.gray('       → ~/.claude/skills/'))
+      const selection = skillsProfile === undefined ? 'legacy bundle' : skillsProfile.join(', ') || 'none'
+      console.log(`    ${ansis.green('✓')} ${result.installedSkills} skills installed (${selection})`)
+      if (result.installedSkills > 0) console.log(ansis.gray('       → ' + join(installDir, 'skills')))
     }
 
     // Show installed rules
     if (result.installedRules) {
       console.log()
       console.log(ansis.cyan('  Rules:'))
-      console.log(`    ${ansis.green('✓')} quality gate auto-trigger rules`)
-      console.log(ansis.gray('       → ~/.claude/rules/ccg-skills.md'))
+      const rules = skillsProfile === undefined ? 'quality gate auto-trigger rules' : 'native skill routing rules'
+      console.log(`    ${ansis.green('✓')} ${rules}`)
+      console.log(ansis.gray('       → ' + join(installDir, 'rules', 'ccg-skills.md')))
     }
 
     // Show errors if any

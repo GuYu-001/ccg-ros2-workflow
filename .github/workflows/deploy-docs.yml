@@ -20,6 +20,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.availability.outputs.enabled }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,19 +34,51 @@ jobs:
 
       - run: npm ci
 
-      - uses: actions/configure-pages@v4
+      - name: Check Pages configuration
+        id: availability
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          enabled=false
+          has_pages=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_pages)
+          if [[ $has_pages == true ]]; then
+            mode=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
+            if [[ $mode == workflow ]]; then
+              enabled=true
+            elif [[ $mode != legacy ]]; then
+              echo "::error::Could not determine the Pages build type"
+              exit 1
+            fi
+          elif [[ $has_pages != false ]]; then
+            echo "::error::Could not determine whether Pages is enabled"
+            exit 1
+          fi
+          if [[ $enabled != true ]]; then
+            echo "::notice::Docs will build locally. To deploy, select GitHub Actions under Settings > Pages."
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/configure-pages@v5
         id: pages
+        if: steps.availability.outputs.enabled == 'true'
 
       - name: Build docs
         env:
           DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-        run: npm run docs:build -- --base "${DOCS_BASE_PATH%/}/"
+        run: |
+          if [[ -z "$DOCS_BASE_PATH" && "${{ steps.availability.outputs.enabled }}" != true ]]; then
+            DOCS_BASE_PATH="/${GITHUB_REPOSITORY#*/}"
+          fi
+          npm run docs:build -- --base "${DOCS_BASE_PATH%/}/"
 
       - uses: actions/upload-pages-artifact@v3
+        if: steps.availability.outputs.enabled == 'true'
         with:
           path: docs/.vitepress/dist
 
   deploy:
+    if: needs.build.outputs.enabled == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

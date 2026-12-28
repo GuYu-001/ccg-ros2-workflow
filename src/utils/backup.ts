@@ -80,6 +80,7 @@ const HOME_FILES = [
   '.claude/settings.json',
   '.claude/CLAUDE.md',
   '.claude/.ccg/config.toml',
+  '.claude/.ccg/wrapper-permission.json',
   '.claude/.ccg/mcp-template-hashes.json',
   '.claude/rules/ccg-skills.md',
   '.claude/rules/ccg-skill-routing.md',

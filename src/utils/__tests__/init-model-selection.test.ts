@@ -260,8 +260,8 @@ describe('API configuration during init', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     mocks.install.mockResolvedValue({ success: false, binVersionMismatch: true, binaryVersion: '5.15.0', installedCommands: ['go'], installedPrompts: [], errors: ['stale preset'] })
     await init({ skipPrompt: true, skipMcp: true, force: true, installDir: '/tmp/ccg-init-test' })
-    expect(warn.mock.calls.flat().join(' ')).toMatch(/5\.15\.0.*expected 5\.17\.0-ros2\.1.*ccg-ros2-workflow update/)
-    expect(warn.mock.calls.flat().join(' ')).toContain('https://github.com/GuYu-001/ccg-ros2-workflow/releases/tag/preset')
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/5\.15\.0.*expected 5\.17\.0-ros2\.2.*ccg-ros2-workflow update/)
+    expect(warn.mock.calls.flat().join(' ')).toContain('https://github.com/GuYu-001/ccg-ros2-workflow/releases/tag/preset-5.17.0-ros2.2')
     expect(showBinaryDownloadWarning).not.toHaveBeenCalled()
     expect(process.exitCode).toBe(1)
   })
@@ -286,6 +286,7 @@ describe('API configuration during init', () => {
     await init({ skipMcp: true, force: true, installDir: '/tmp/ccg-init-test' })
     const write = mocks.writeSettings.mock.calls.find(([, settings]) => settings.env?.ANTHROPIC_BASE_URL)
     expect(write?.[0]).toBe('/tmp/ccg-init-test/settings.json')
+    expect(write?.[1].permissions).toBeUndefined()
     expect(write?.[1].env).toMatchObject({
       ANTHROPIC_BASE_URL: 'https://gateway.example.test',
       ANTHROPIC_AUTH_TOKEN: 'custom-test-key',
@@ -295,6 +296,7 @@ describe('API configuration during init', () => {
   it.each(['official', 'skip'])('does not write API credentials when choosing %s', async (apiProvider) => {
     answerInitQuestions({ apiProvider })
     await init({ skipMcp: true, force: true, installDir: '/tmp/ccg-init-test' })
+    expect(mocks.writeSettings.mock.calls.some(([, settings]) => settings.permissions)).toBe(false)
     const writes = mocks.writeSettings.mock.calls.map(([, settings]) => settings.env)
     expect(writes.every(env => !env?.ANTHROPIC_BASE_URL && !env?.ANTHROPIC_AUTH_TOKEN)).toBe(true)
   })
@@ -401,6 +403,16 @@ describe('OpenCode configuration during init', () => {
     expect(mocks.installMcp).not.toHaveBeenCalled()
     expect(mocks.writeConfig).not.toHaveBeenCalled()
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('Skill conflict'))
+  })
+
+  it.each([['ros2-control'], ['ros2-control', 'ros2-navigation']])('summarizes only selected skills beginning with %s', async (...skillsProfile) => {
+    mocks.existing.performance.skillsProfile = skillsProfile
+    mocks.install.mockResolvedValue({ success: true, installedCommands: [], installedPrompts: [], installedRules: true, installedSkills: skillsProfile.length, errors: [] })
+    await init({ skipPrompt: true, skipMcp: true, installDir: '/tmp/ccg-init-test' })
+    const summary = vi.mocked(console.log).mock.calls.flat().join('\n')
+    expect(summary).toContain(skillsProfile.join(', '))
+    expect(summary).not.toContain('quality gates + multi-agent')
+    expect(summary).not.toContain('quality gate auto-trigger rules')
   })
 
   it.each([[[]], [['verify-change', 'multi-agent']]])('preserves a native Skills selection %j during reinstall', async (skillsProfile) => {

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="assets/logo/ccg-logo-cropped.png" alt="CCG Workflow" width="400">
+<img src="https://raw.githubusercontent.com/GuYu-001/ccg-ros2-workflow/main/assets/logo/ccg-logo-cropped.png" alt="CCG Workflow" width="400">
 
 [![GitHub stars](https://img.shields.io/github/stars/GuYu-001/ccg-ros2-workflow?style=social)](https://github.com/GuYu-001/ccg-ros2-workflow)
 [![NPM Downloads](https://img.shields.io/npm/dt/ccg-ros2-workflow?style=flat-square&color=blue)](https://www.npmjs.com/package/ccg-ros2-workflow)
@@ -17,9 +17,20 @@
 
 </div>
 
-## Upgrading from 3.7
+## Install or upgrade
 
-3.8.0-ros2.1 keeps Claude as orchestrator, Codex for low-level control and Antigravity for upper-layer applications. The installer checks downloads from this fork's `preset` against `SHA256SUMS` before running the wrapper to verify version `5.17.0-ros2.1`. A failed check stops installation and leaves the previous binary in place. For a local test before publication, see the [upgrade guide](./docs/upgrade-3.8-ros2.md).
+[3.8.0-ros2.1 was published to npm](https://www.npmjs.com/package/ccg-ros2-workflow/v/3.8.0-ros2.1) on 2026-12-27. The fixes on this branch start with `3.8.0-ros2.2`. Check `npm view ccg-ros2-workflow dist-tags.latest` first. If it still reports `3.8.0-ros2.1`, follow the [upgrade guide](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/upgrade-3.8-ros2.md) to test locally. Once the new version is available, run these commands.
+
+```bash
+npx ccg-ros2-workflow@latest update
+npx ccg-ros2-workflow@latest doctor --json
+```
+
+The installer downloads the wrapper from this fork's `preset-5.17.0-ros2.2` release and checks `SHA256SUMS` before verifying the version. Failed checks leave the installed binary in place. Earlier clients still use `preset`.
+
+- The session-rewriting `/ccg:hi` command has been removed. Migration cleans only recognized, unchanged skill files and leaves conversation history untouched. In native mode `--skills none` clears managed entries. `doctor` reports retained legacy files.
+- Setup and API configuration grant no new Bash permissions by default. Use `init --allow-wrapper` only if you want to approve all arguments to the installed wrapper. Uninstall revokes only an unchanged rule added by this tool.
+- Review old wildcards in `permissions.allow` in `~/.claude/settings.json`. Use `--remove-legacy-wrapper-permissions` with `init` or `uninstall` to remove all three historic patterns, including any identical rules added by hand.
 
 ## Choose the skills you use
 
@@ -58,7 +69,7 @@ Configure your provider in OpenCode with `/connect`, then query `opencode models
 
 The default target is **ROS2 Humble** on physical robots; the engine checks the project's actual distribution and workspace. `/ccg:go` reads `package.xml`, colcon package topology, launch files, parameters and interfaces, then maps `perception`, `control`, `navigation`, `manipulation`, `hardware` and `upper-app` to the corresponding `ros2-*` skills. Native mode loads only selected, discovered skills; compatibility mode uses the bundled resources.
 
-Across all seven model backends, **backend** means C++ `rclcpp`, drivers, real-time control and `ros2_control`; **frontend** means Python `rclpy`, launch, parameters, RViz/Gazebo and Nav2/MoveIt configuration. The [54-role inventory](./docs/ros2-prompt-inventory.md) records every prompt and its consumers. Roles cover package boundaries, `.msg/.srv/.action`, Topic/Service/Action and QoS compatibility, lifecycle, executors/callback groups, tf2 and hardware safety.
+Across all seven model backends, **backend** means C++ `rclcpp`, drivers, real-time control and `ros2_control`; **frontend** means Python `rclpy`, launch, parameters, RViz/Gazebo and Nav2/MoveIt configuration. The [54-role inventory](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/ros2-prompt-inventory.md) records every prompt and its consumers. Roles cover package boundaries, `.msg/.srv/.action`, Topic/Service/Action and QoS compatibility, lifecycle, executors/callback groups, tf2 and hardware safety.
 
 One command. Describe what you want. The engine handles the rest.
 
@@ -69,7 +80,7 @@ npx ccg-ros2-workflow    # Install in 60 seconds
 ## Architecture
 
 <div align="center">
-<img src="assets/readme/architecture.png" alt="CCG Architecture" width="800">
+<img src="https://raw.githubusercontent.com/GuYu-001/ccg-ros2-workflow/main/assets/readme/architecture.png" alt="CCG Architecture" width="800">
 </div>
 
 **Claude Code** is the lead orchestrator. It analyzes your intent, selects a strategy, and manages the entire workflow. The **Hook Engine** injects state every turn so Claude never loses context — even after compaction. The **codeagent-wrapper** (a compiled Go binary) bridges Claude to external models for parallel analysis and review.
@@ -170,15 +181,25 @@ Medium+ complexity tasks get a persistent directory:
 
 ROS2 code changes also use the shared software and deployment gates above. The Codex workflow Hook flags motor/actuator control, emergency stops, real-time loops, CAN/serial writes and safety limits from task intent, changed paths and staged/unstaged diffs. These reminders require independent safety review; they do not replace a hardware safety system.
 
-### 100+ Domain Knowledge Files
+### Domain references
 
-Domain knowledge includes general engineering and six ROS2 specializations:
+The repository holds 50 domain Markdown files. The npm package includes 43 across 14 domains, including six ROS2 specializations. Seven reference files in `domains/security` stay in Git. The `verify-security` checker ships with npm.
 
-`Security` · `Architecture` · `DevOps` · `AI/MLOps` · `Development` · `Infrastructure` · `Mobile` · `Data Engineering` · `Orchestration` · `ROS2 Upper App` · `ROS2 Perception` · `ROS2 Control` · `ROS2 Navigation` · `ROS2 Manipulation` · `ROS2 Hardware`
+`Architecture` · `DevOps` · `AI/MLOps` · `Development` · `Infrastructure` · `Mobile` · `Data Engineering` · `Orchestration` · `ROS2 Upper App` · `ROS2 Perception` · `ROS2 Control` · `ROS2 Navigation` · `ROS2 Manipulation` · `ROS2 Hardware`
 
 ## Commands
 
-### 12 default commands including the five OpenSpec commands below
+### 12 core workflow commands including five OpenSpec commands
+
+Workflow mode and skill selection are independent. The default compatibility bundle adds six commands, the five quality commands above and `/ccg:scrapling`. Native mode registers only selected skills.
+
+| Installation | Quality check example |
+|---|---|
+| Compatibility bundle or Claude Code plugin | `/ccg:verify-quality` |
+| Claude Code native skill | `/ccg-verify-quality` |
+| Codex native skill | `$ccg-verify-quality` |
+
+The core commands are listed below.
 
 | Command | Description |
 |---------|-------------|
@@ -200,7 +221,7 @@ Domain knowledge includes general engineering and six ROS2 specializations:
 | `/ccg:spec-impl` | Execute plan + archive |
 | `/ccg:spec-review` | Dual-model cross-review |
 
-### Legacy Mode (18 additional commands)
+### Legacy workflow mode (18 additional workflow commands)
 
 Includes `/ccg:workflow`, `/ccg:plan`, `/ccg:execute`, `/ccg:frontend`, `/ccg:backend`, `/ccg:analyze`, `/ccg:debug`, `/ccg:optimize`, `/ccg:test`, `/ccg:review`, `/ccg:team`, and more.
 
@@ -220,7 +241,7 @@ Requires **Node.js 20+** and **Claude Code CLI**. Codex CLI, Grok CLI, Kimi Code
 
 The default ROS2 upper-layer backend, Antigravity, requires an `agy` CLI that supports `--output-format stream-json`. When Antigravity is selected, the installer checks `agy --help` and warns if it cannot confirm support. If the flag is missing, run `agy update` and recheck with `npx ccg-ros2-workflow doctor`.
 
-Wrapper 5.17.0-ros2.1 does not forward `--skip-permissions` or `CODEAGENT_SKIP_PERMISSIONS` to agy. To configure permissions for Antigravity, point `CODEAGENT_AGY_SETTINGS` to an agy settings file; your `agy --help` must list `--settings`.
+Wrapper 5.17.0-ros2.2 does not forward `--skip-permissions` or `CODEAGENT_SKIP_PERMISSIONS` to agy. To configure permissions for Antigravity, point `CODEAGENT_AGY_SETTINGS` to an agy settings file; your `agy --help` must list `--settings`.
 
 **Option B — native plugin (skills only, zero dependencies, v3.5.1+)**
 
@@ -295,7 +316,7 @@ Set in `~/.claude/settings.json` under `"env"`:
 | `CCG_GUARDS` | off | Comma-separated `ros2`, `long-command`, `wrapper-concurrency`, `repeat-failure`, or `all` |
 | `CCG_GUARD_MODE` | `warn` | `warn` gives feedback, `block` denies matching calls |
 | `CCG_GUARD_MAX_COLCON` | `4` | Threshold for an explicit `colcon build --parallel-workers` count |
-| `CODEX_TIMEOUT` | `7200` | Wrapper timeout (seconds) |
+| `CODEX_TIMEOUT` | `7200` | `1–10000` means seconds. Larger integers are milliseconds rounded down to whole seconds. Invalid or nonpositive values use the default |
 | `CODEAGENT_POST_MESSAGE_DELAY` | `5` | Post-completion delay |
 | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | unset | Set `1` for parallel Agent Teams |
 
@@ -349,4 +370,4 @@ MIT
 
 ---
 
-v3.8.0-ros2.1 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](./CONTRIBUTING.md)
+v3.8.0-ros2.2 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/CONTRIBUTING.md)

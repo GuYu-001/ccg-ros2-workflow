@@ -48,6 +48,14 @@ export interface SkillMeta {
 // ═══════════════════════════════════════════════════════
 
 const DEFAULT_ALLOWED_TOOLS = ['Read']
+export const RETIRED_SKILL = 'hi'
+export const RETIRED_TOOL = 'tools/override-refusal'
+
+/** Ignore both stale templates left by an older install and repository-only notes. */
+export function excludedSkillPath(relativePath: string): boolean {
+  const group = relativePath.replaceAll('\\', '/').split('/').slice(0, 2).join('/')
+  return group === 'domains/security' || group === RETIRED_TOOL
+}
 const NAME_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const TOOL_NAME_RE = /^[A-Z][A-Za-z0-9]*$/
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -156,13 +164,14 @@ export function collectNativeSkills(skillsDir: string): SkillMeta[] {
   const names = new Set<string>()
   function walk(dir: string): void {
     const rel = relative(skillsDir, dir).split(sep).join('/')
-    if (rel === 'domains/security' || rel.startsWith('domains/security/')) return
+    if (excludedSkillPath(rel)) return
     const stat = fs.lstatSync(dir)
     if (stat.isSymbolicLink()) throw new Error(`Template symlink is not supported: ${dir}`)
     const path = join(dir, 'SKILL.md')
     if (rel && fs.existsSync(path)) {
       if (fs.lstatSync(path).isSymbolicLink()) throw new Error(`Template symlink is not supported: ${path}`)
       const meta = parseFrontmatter(fs.readFileSync(path, 'utf8'))
+      if (meta?.name === RETIRED_SKILL) return
       const skill = meta && normalizeSkillRecord(skillsDir, dir, meta, true)
       if (!skill) throw new Error(`Invalid skill metadata: ${path}`)
       if (names.has(skill.name)) throw new Error(`Duplicate skill slug: ${skill.name}`)
@@ -191,6 +200,7 @@ export function collectSkills(skillsDir: string): SkillMeta[] {
   const seenNames = new Set<string>()
 
   function scan(dir: string): void {
+    if (excludedSkillPath(relative(skillsDir, dir))) return
     const skillMd = join(dir, 'SKILL.md')
     if (fs.existsSync(skillMd)) {
       try {
@@ -198,7 +208,7 @@ export function collectSkills(skillsDir: string): SkillMeta[] {
         const meta = parseFrontmatter(content)
         if (meta) {
           const skill = normalizeSkillRecord(skillsDir, dir, meta)
-          if (skill && !seenNames.has(skill.name)) {
+          if (skill && skill.name !== RETIRED_SKILL && !seenNames.has(skill.name)) {
             seenNames.add(skill.name)
             results.push(skill)
           }

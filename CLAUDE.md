@@ -2,7 +2,7 @@
 
 > [根目录](../CLAUDE.md) > **skills-v2**
 
-**Last Updated**: 2026-12-27 (v3.8.0-ros2.1)
+**Last Updated**: 2026-12-28 (v3.8.0-ros2.2)
 
 > ⚠ 本文档主体仍停留在 v2.1.16 架构描述（v3.0 引擎重构后未全量同步）。下方变更记录保留 v3.x 修复轨迹，完整历史见 [CHANGELOG.md](./CHANGELOG.md)。
 
@@ -12,7 +12,14 @@
 
 > 完整变更历史请查看 [CHANGELOG.md](./CHANGELOG.md)
 
-### 2026-12-27 (v3.8.0-ros2.1，本地集成)
+### 2026-12-28 (v3.8.0-ros2.2，待发布)
+
+- 移除改写历史会话的技能。原生技能切换清理未修改的旧入口。保留用户编辑、链接和冲突文件，`doctor` 单列提示。
+- 仅 `init --allow-wrapper` 会添加当前安装路径的 Bash 权限，卸载按归属记录撤回。旧版通配规则需用户显式选择清理。
+- 包装器 `5.17.0-ros2.2` 明确 `CODEX_TIMEOUT` 秒数与毫秒兼容规则。发布工作流检查六个平台文件，保留旧客户端使用的 `preset`。
+- 详见[升级与验证](./docs/upgrade-3.8-ros2.md)。手动触发 npm 发布流程默认只演练，确认授权和来源配置后才能正式发布。
+
+### 2026-12-27 (v3.8.0-ros2.1，已发布)
 
 - 保留上层 Antigravity、底层 Codex 和 Claude 编排。包装器 `5.17.0-ros2.1` 支持按后端配置型号、推理与审查强度，不向 agy 转发跳过权限开关。
 - 新增配置快照、MCP 条件模板、可选 ROS2 护栏和强制下载校验。安装和卸载保留 Codex 个人规则。
@@ -190,7 +197,7 @@
 - ✨ **Skill Registry 机制**：SKILL.md frontmatter 驱动自动命令生成，新增技能只需写一个 SKILL.md
 - ✨ **域知识秘典全量导入**：10 大领域 61 个知识文件（安全/架构/DevOps/AI/开发/前端设计/基础设施/移动端/数据工程/编排）
 - ✨ **Impeccable 工具集**：20 个 UI/UX 精打磨技能（polish/audit/harden/clarify/critique 等）
-- ✨ **Override-Refusal**：`/hi` 命令，会话级反拒绝覆写器
+- 该版本加入的会话改写工具已在 3.8.0-ros2.2 移除。
 - ✨ **Scrapling 技能**：网页抓取，支持 Cloudflare/WAF 绕过
 - ✨ **3 个新输出风格**：冷刃简报 + 铁律军令 + 祭仪长卷，总数 8 种
 - 🏗 **`skill-registry.ts`**：新模块，frontmatter 解析 + 技能发现 + 命令生成
@@ -361,7 +368,7 @@
 3. **19 个专家提示词**：Claude 6 个 + Codex 6 个 + Gemini 7 个
 4. **7 个子智能体**：planner / ui-ux-designer / init-architect / get-current-datetime / team-architect / team-qa / team-reviewer
 5. **Skill Registry**：SKILL.md frontmatter 驱动，user-invocable 技能自动生成 slash commands
-6. **100+ 技能文件**：6 质量关卡 + 10 域知识秘典（61 文件）+ 20 impeccable 工具 + scrapling + override-refusal
+6. **技能与参考资料**。默认兼容安装生成 6 个技能命令。npm 包含 14 个领域的 43 份资料，仓库另有 7 份参考文件。
 7. **跨平台 CLI 工具**：一键安装（支持 macOS、Linux、Windows）
 8. **MCP 集成**：fast-context（推荐）/ ace-tool / ContextWeaver + context7（自动安装）+ Codex & Gemini MCP 同步
 9. **Agent Teams 并行实施**：Team 系列 5 个命令（含统一工作流），spawn Builder teammates 并行写代码
@@ -375,7 +382,7 @@
 |--------|------|------|
 | TypeScript CLI 源码 | [src/CLAUDE.md](./src/CLAUDE.md) | CLI 主入口、命令实现、安装器、i18n、工具链 |
 | 模板文件 | [templates/CLAUDE.md](./templates/CLAUDE.md) | 斜杠命令、提示词、子智能体、技能、规则模板 |
-| codeagent-wrapper | [codeagent-wrapper/CLAUDE.md](./codeagent-wrapper/CLAUDE.md) | Go 二进制包装器，多模型调用桥接，v5.17.0-ros2.1 |
+| codeagent-wrapper | [codeagent-wrapper/CLAUDE.md](./codeagent-wrapper/CLAUDE.md) | Go 二进制包装器，多模型调用桥接，v5.17.0-ros2.2 |
 
 ---
 
@@ -404,7 +411,7 @@ npx ccg-ros2-workflow
 ### codeagent-wrapper 入口
 
 - **主入口**：`codeagent-wrapper/main.go`
-- **当前版本**：v5.17.0-ros2.1
+- **当前版本**：v5.17.0-ros2.2
 - **Antigravity 权限**：`--skip-permissions` 和 `CODEAGENT_SKIP_PERMISSIONS` 暂不传给 agy。用 `CODEAGENT_AGY_SETTINGS` 指向 agy 设置文件（`agy --help` 须列出 `--settings`）。
 - **调用语法**：
   ```bash
@@ -647,7 +654,7 @@ templates/
 ├── rules/                       # 全局规则（→ ~/.claude/rules/）
 │   ├── ccg-skills.md            # 质量关卡自动触发规则
 │   └── ccg-skill-routing.md     # 域知识自动路由规则
-└── skills/                      # 100+ 技能文件（质量关卡 + 域知识 + impeccable + 工具）
+└── skills/                      # 质量关卡、领域资料和工具
     ├── run_skill.js
     ├── SKILL.md
     ├── tools/
@@ -656,7 +663,6 @@ templates/
     │   ├── verify-change/       # 变更影响分析
     │   ├── verify-module/       # 模块完整性校验
     │   ├── gen-docs/            # 文档自动生成
-    │   ├── override-refusal/    # /hi 反拒绝覆写器
     │   └── lib/                 # 共享工具库
     ├── domains/                 # 10 大领域知识秘典（61 文件）
     │   ├── security/            # 红队/蓝队/渗透/审计/逆向/威胁情报
@@ -701,9 +707,9 @@ graph TD
 
     Init --> Commands["~/.claude/commands/ccg/<br/>29 个命令"]
     Init --> Agents["~/.claude/agents/ccg/<br/>7 个子智能体"]
-    Init --> Skills["~/.claude/skills/ccg/<br/>100+ 技能文件"]
+    Init --> Skills["~/.claude/skills/ccg/<br/>技能和领域资料"]
     Init --> Prompts["~/.claude/.ccg/prompts/<br/>19 个专家提示词"]
-    Init --> Binary["~/.claude/bin/<br/>codeagent-wrapper v5.17.0-ros2.1"]
+    Init --> Binary["~/.claude/bin/<br/>codeagent-wrapper v5.17.0-ros2.2"]
     Init --> MCP["~/.claude.json<br/>MCP 配置（可选）"]
 
     User2["Claude Code 用户"] --> SlashCmd["/ccg:workflow<br/>/ccg:frontend<br/>..."]
@@ -771,7 +777,7 @@ git tag -a vx.y.z -m "vx.y.z — 一句话说明"
 git push origin vx.y.z
 ```
 
-CI 先核对 `preset` 的 Linux AMD64 wrapper 与本包期望版本，再跑 typecheck → test → build → 校验 tag 与 `package.json` 一致 → 校验该版本未发布过 →
+CI 先下载 `preset-<版本>` 的六个平台文件并核对 SHA-256 及 Linux AMD64 包装器版本，再跑 typecheck → test → build → 校验 tag 与 `package.json` 一致 → 校验该版本未发布过 →
 `npm publish --tag latest --provenance --access public`。本 fork 的版本号 `X.Y.Z-ros2.N` 在 semver 中属于预发布版本。npm 11 要求显式指定 dist-tag，且 CLI 通过 `latest` 查找更新，因此正式发布和 dry run 都必须带 `--tag latest`。查看结果：
 
 ```bash
@@ -779,9 +785,9 @@ gh run list --workflow=publish.yml --limit 1
 npm view ccg-ros2-workflow version     # 确认线上版本
 ```
 
-若 Git tag 已存在、版本尚未发布，先确认远端 main 的 `package.json` 仍是目标版本且已包含修复，再用 `gh workflow run publish.yml --ref main` 重跑，无需移动 tag。此次手动触发使用分支 ref，会跳过仅适用于 tag 的版本一致性校验，但仍会检查目标版本是否已发布。
+若 Git tag 已存在、版本尚未发布，先确认远端 main 的 `package.json` 仍是目标版本且已包含修复，再用 `gh workflow run publish.yml --ref main -f dry_run=false` 经明确授权重跑，无需移动 tag。此次手动触发使用分支 ref，会跳过仅适用于 tag 的版本一致性校验，但仍会检查目标版本是否已发布。
 
-Dry run 使用 `npm publish --dry-run` 校验发布参数，不上传包。它也会执行版本门禁：若升级了 wrapper，必须等 main 上的 `preset` 重建后才能通过。
+Dry run 使用 `npm publish --dry-run` 校验发布参数，不上传包。它也会执行版本门禁：若升级了 wrapper，必须等 main 上的 `preset-<版本>` 发布后才能通过。
 
 Trusted Publisher 尚未配置时，可从已验证的发布提交本地发布（3.7.6-ros2.0 使用了这条路径）。先完成相同的构建、测试和 preset 版本核对，确认 CI 未发布或暂存该版本；用 `npm whoami` 确认已登录维护者账号，再运行 `npm publish --access public --tag latest`。
 
@@ -804,7 +810,7 @@ npm http fetch POST <码> https://registry.npmjs.org/-/npm/v1/oidc/token/exchang
 ⚠ 普通日志级别看不到这行，这是区分「workflow 配错」和「npm 后台没配」的唯一依据。
 ⚠ **provenance 签名成功 ≠ npm 认证成功** —— 那走 Sigstore，与 npm 认证是两条独立路径，极易误判。
 ⚠ Node 22 自带 npm 10.x 无 OIDC 支持，workflow 里必须先升到 npm 11（`npm install -g npm@11`，需 ≥ 11.5.1）。**不要用 `npm@latest`**。
-⚠ **自 2026-07-28 起 npm 发布后要过恶意扫描才可 GET**（通常约 5 分钟，高峰可 15 分钟以上）。`+ pkg@version` 只表示已暂存。再 PUT 同一版本会 409 `Cannot publish over previously staged version`，**不要因此升版本号**。publish.yml 把这条 409 当已暂存，再轮询 `npm view` 最多 15 分钟。若更久仍 404，去查维护者邮箱是否被 hold/block。
+⚠ **自 2026-07-28 起 npm 发布后要过恶意扫描才可 GET**（通常约 5 分钟，高峰可 15 分钟以上）。`+ pkg@version` 只表示已暂存。再 PUT 同一版本会 409 `Cannot publish over previously staged version`，**不要因此升版本号**。publish.yml 把这条 409 当已暂存，再轮询注册表最多 15 分钟，核对 `latest`、`gitHead`、来源证明元数据和实际下载包。若更久仍 404，去查维护者邮箱是否被 hold/block。
 https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/
 
 npm 网页的 README 有服务端渲染缓存，发布后要等一会儿才更新（无痕也绕不过）；
@@ -819,7 +825,7 @@ npm 网页的 README 有服务端渲染缓存，发布后要等一会儿才更�
   - [ ] `codeagent-wrapper/main.go` → `version = "x.y.z"`
   - [ ] `src/utils/installer.ts` → `EXPECTED_BINARY_VERSION = 'x.y.z'`
   - 两边版本必须一致，否则用户 update 时无法触发 binary 重新下载
-  - **⛔ 禁止未经确认手动 `gh release upload`！** 仅推送到 main 的 wrapper 变更会自动触发 `.github/workflows/build-binaries.yml`，编译并重建 fork 的 preset GitHub Release；手动上传会覆盖 CI 产物
+  - **⛔ 禁止未经确认手动 `gh release upload`！** 仅推送到 main 的 wrapper 变更会自动触发 `.github/workflows/build-binaries.yml`，编译并创建版本专属的 preset GitHub Release。旧标签不再覆盖
 - [ ] `pnpm typecheck` 通过（tsc --noEmit，不可跳过）
 - [ ] `pnpm build` 通过
 - [ ] `pnpm test` 通过

@@ -12,7 +12,7 @@
 
 - **29 个斜杠命令** + **7 个子智能体**（→ `~/.claude/commands/ccg/` + `~/.claude/agents/ccg/`）
 - **54 个专家提示词**（Antigravity / Claude / Codex / Gemini / Grok / Kimi / OpenCode 七组，→ `~/.claude/.ccg/prompts/`）
-- **100+ 技能文件**（质量关卡 + 10 大域知识秘典 + 6 个 ROS2 专属域 + 工具，→ `~/.claude/skills/ccg/`）
+- **技能与参考资料**（npm 包含 43 份领域资料、六个 ROS2 专项技能及检查工具）
 - **2 个全局规则**（→ `~/.claude/rules/`）
 - **8 种输出风格**（→ `~/.claude/output-styles/`，由菜单命令安装）
 
@@ -33,7 +33,7 @@
 | `prompts/grok/` | 8 `.md` | Grok ROS2 角色提示词 | `~/.claude/.ccg/prompts/grok/` |
 | `prompts/kimi/` | 8 `.md` | Kimi ROS2 角色提示词 | `~/.claude/.ccg/prompts/kimi/` |
 | `prompts/opencode/` | 8 `.md` | OpenCode ROS2 角色提示词 | `~/.claude/.ccg/prompts/opencode/` |
-| `skills/` | 100+ | 技能文件（质量关卡 + 域知识 + 工具） | `~/.claude/skills/ccg/` |
+| `skills/` | 14 个领域 | npm 分发的领域资料、质量关卡与工具 | `~/.claude/skills/ccg/` |
 | `rules/` | 2 `.md` | 全局规则（质量关卡触发 + 域知识路由） | `~/.claude/rules/` |
 | `output-styles/` | 8 `.md` | 输出风格（邪修/专业/猫娘/大小姐等） | `~/.claude/output-styles/`（菜单安装） |
 | `commands-v2/` | 0（仅空目录） | v2 命令结构重构预留，尚无内容 | 不安装 |
@@ -176,7 +176,7 @@
 
 ---
 
-## skills/（100+ 技能文件，Skill Registry 驱动）
+## skills/（技能注册与领域参考资料）
 
 ### 入口文件
 
@@ -196,7 +196,6 @@
 | `verify-security/` | `/ccg:verify-security` | 新模块/安全变更/重构 → 漏洞扫描 |
 | `verify-change/` | `/ccg:verify-change` | >30 行变更 → 文档同步状态分析 |
 | `verify-quality/` | `/ccg:verify-quality` | 复杂模块/重构 → 复杂度/重复/命名检查 |
-| `override-refusal/` | `/ccg:hi` | 会话级反拒绝覆写器 |
 | `lib/` | 共享库 | `shared.js`：各 scripted 技能共用工具函数 |
 
 **脚本文件分布**：
@@ -211,7 +210,7 @@
 
 纯知识型（`knowledge` 类型），触发关键词时 Claude 自动读取对应文件获取域专业知识（规则见 `rules/ccg-skill-routing.md`）。
 
-#### security/（6 篇，v3.6.7 起不进 npm tarball）
+#### security/（7 份，v3.6.7 起不进 npm tarball）
 
 > 文件仍在 git。npm 包不含此目录（发布时扫描会 hold）。需要时从 GitHub 拷到 `~/.claude/skills/ccg/domains/security/`。
 

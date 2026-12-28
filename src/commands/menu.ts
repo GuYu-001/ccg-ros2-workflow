@@ -480,20 +480,6 @@ async function configApi(): Promise<void> {
   settings.env.CLAUDE_CODE_ATTRIBUTION_HEADER = '0'
   settings.env.MCP_TIMEOUT = '60000'
 
-  // codeagent-wrapper permission allowlist
-  if (!settings.permissions)
-    settings.permissions = {}
-  if (!settings.permissions.allow)
-    settings.permissions.allow = []
-  const wrapperPerms = [
-    'Bash(~/.claude/bin/codeagent-wrapper*)',
-    'Bash(*codeagent-wrapper*)',
-  ]
-  for (const perm of wrapperPerms) {
-    if (!settings.permissions.allow.includes(perm))
-      settings.permissions.allow.push(perm)
-  }
-
   await fs.ensureDir(join(homedir(), '.claude'))
   await fs.writeJson(settingsPath, settings, { spaces: 2 })
 
@@ -933,6 +919,7 @@ async function uninstall(): Promise<void> {
   // Uninstall workflows
   const installDir = join(homedir(), '.claude')
   const result = await uninstallWorkflows(installDir)
+  for (const note of result.warnings ?? []) console.warn(ansis.yellow(note))
 
   if (result.success) {
     console.log(ansis.green(`  ✅ ${i18n.t('menu:uninstall.success')}`))

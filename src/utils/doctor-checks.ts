@@ -1,6 +1,6 @@
 import fs from 'fs-extra'
 import { homedir } from 'node:os'
-import { join } from 'pathe'
+import { basename, isAbsolute, join } from 'pathe'
 import { parse } from 'smol-toml'
 import { engines, version } from '../../package.json'
 import { ccgHooksTrusted, hasCcgHook, installedCcgHookTrustEntries, installedHookCommand } from './codex-hook-trust'
@@ -8,6 +8,8 @@ import type { SkillManagerOptions } from './skill-manager'
 import { listSkills, SKILL_MANIFEST_FILE } from './skill-manager'
 import { EXPECTED_BINARY_VERSION, parseWrapperVersion } from './installer'
 import { AGY_CLI, executeVersion, probeAgyOutputFormat } from './cli-probe'
+import { remainingLegacyEntries, retiredSnapshots } from './legacy-skills'
+import { hasLegacyWrapperPermission, legacyPermissionWarning } from './wrapper-permission'
 
 export type DoctorStatus = 'pass' | 'warn' | 'fail' | 'skip'
 export interface DoctorCheck {
@@ -169,14 +171,21 @@ function registeredHandlers(settings: RecordValue, event: string): RecordValue[]
 function registeredCommands(settings: RecordValue, event: string): string[] {
   return registeredHandlers(settings, event).map(h => String(h.command))
 }
-function references(command: string, path: string): boolean {
-  const value = normalized(command.replaceAll("'\\''", "'"))
+async function references(command: string, path: string): Promise<boolean> {
+  // The installer emits literal paths. Match complete tokens without invoking a
+  // shell, and resolve e.g. /tmp vs /private/tmp only for a possible match.
+  const value = normalized(command.replaceAll("'\\''", '\0'))
   const expected = normalized(path)
-  const start = value.indexOf(expected)
-  if (start < 0) return false
-  const before = value[start - 1]
-  const after = value[start + expected.length]
-  return (!before || /[\s"']/.test(before)) && (!after || /[\s"']/.test(after))
+  for (const token of value.matchAll(/(?:^|\s)(?:"([^"]*)"|'([^']*)'|([^\s'"]+))(?=\s|$)/g)) {
+    const file = (token[1] ?? token[2] ?? token[3]).replaceAll('\0', "'")
+    if (file === expected) return true
+    if (!isAbsolute(file) || file.startsWith('//') || basename(file) !== basename(expected)) continue
+    try {
+      if (await fs.realpath(file) === await fs.realpath(path)) return true
+    }
+    catch { /* A missing or inaccessible hook does not match. */ }
+  }
+  return false
 }
 
 async function claudeChecks(installDir: string, commandFiles: string[]): Promise<DoctorCheck[]> {
@@ -187,12 +196,15 @@ async function claudeChecks(installDir: string, commandFiles: string[]): Promise
   let registered = 0
   let requiredRegistered = 0
   let staleTimeouts = 0
+  let oldPermission = false
   try {
     const json = record(JSON.parse(settings || '{}'))
+    oldPermission = hasLegacyWrapperPermission(record(json.permissions).allow)
     for (const [event, names] of Object.entries(HOOK_EVENTS)) {
       const handlers = registeredHandlers(json, event)
       for (const name of names) {
-        const matches = handlers.filter(h => references(String(h.command), join(hookDir, name)))
+        const registeredPaths = await Promise.all(handlers.map(h => references(String(h.command), join(hookDir, name))))
+        const matches = handlers.filter((_, index) => registeredPaths[index])
         if (matches.length > 0) {
           registered++
           if (!OPTIONAL_HOOK_EVENTS.has(event)) requiredRegistered++
@@ -209,6 +221,7 @@ async function claudeChecks(installDir: string, commandFiles: string[]): Promise
     check('claude.hooks', 'Hooks', missing.length === 0 ? 'pass' : 'fail', `${HOOK_FILES.length - missing.length}/${HOOK_FILES.length} scripts${missing.length ? `; missing: ${missing.join(', ')}` : ''}`),
     check('claude.hook-registration', 'Hook registration', requiredRegistered < REQUIRED_HANDLER_COUNT ? 'fail' : staleTimeouts > 0 ? 'warn' : 'pass', `${registered}/${HOOK_HANDLER_COUNT} handlers across ${Object.keys(HOOK_EVENTS).length} events in settings.json${requiredRegistered === REQUIRED_HANDLER_COUNT && registered < HOOK_HANDLER_COUNT ? '; optional PostToolUseFailure guard not registered (needs Claude Code >= 2.1.101)' : ''}${staleTimeouts > 0 ? `; ${staleTimeouts} with a timeout over ${MAX_SANE_HOOK_TIMEOUT_SEC}s (milliseconds from an older CCG; run ccg-ros2-workflow update)` : ''}`),
     check('claude.rules', 'Rules', rules.length >= 2 ? 'pass' : 'warn', `${rules.length} CCG rules installed`),
+    ...(oldPermission ? [check('claude.wrapper-permissions', 'Wrapper permissions', 'warn', 'Historical broad wrapper permission in settings.json', legacyPermissionWarning)] : []),
   ]
 }
 
@@ -322,13 +335,12 @@ function nativeSkillPaths(home: string, installDir: string, target: 'claude' | '
 }
 
 async function skillChecks(home: string, installDir: string, mode: DoctorReport['mode'], deps: DoctorDependencies): Promise<DoctorCheck[]> {
-  const candidates: ('claude' | 'codex')[] = mode === 'both' || mode === 'skills' ? ['claude', 'codex'] : mode === 'none' ? [] : [mode]
   const targets: ('claude' | 'codex')[] = []
-  for (const target of candidates) {
+  for (const target of ['claude', 'codex'] as const) {
     const paths = nativeSkillPaths(home, installDir, target, deps)
-    if (mode !== 'skills' || await fs.pathExists(join(paths.storeDir, SKILL_MANIFEST_FILE))) targets.push(target)
+    if (mode === 'both' || mode === target || await fs.pathExists(join(paths.storeDir, SKILL_MANIFEST_FILE))) targets.push(target)
   }
-  return Promise.all(targets.map(async (target) => {
+  const checks = await Promise.all(targets.map(async (target) => {
     const paths = nativeSkillPaths(home, installDir, target, deps)
     const id = `${target}.skills`
     if (!await fs.pathExists(join(paths.storeDir, SKILL_MANIFEST_FILE))) {
@@ -344,6 +356,14 @@ async function skillChecks(home: string, installDir: string, mode: DoctorReport[
       return check(id, `${target === 'claude' ? 'Claude' : 'Codex'} skills`, 'fail', 'Managed skill manifest or directories are invalid', `Inspect managed skill paths and run ccg-ros2-workflow skills list --target ${target}.`)
     }
   }))
+  for (const target of targets) {
+    const { storeDir } = nativeSkillPaths(home, installDir, target, deps)
+    const stale = await retiredSnapshots(storeDir).catch(() => null)
+    if (!stale || stale.length) checks.push(check(`${target}.retired-cache`, 'Retired skill cache', 'warn',
+      stale ? `${stale.length} snapshots retain obsolete skill files` : 'Could not inspect skill cache',
+      `Run ccg-ros2-workflow skills update --target ${target}. Review preserved edits in .ccg-skills/snapshots.`))
+  }
+  return checks
 }
 
 export async function collectDoctorReport(deps: DoctorDependencies = {}): Promise<DoctorReport> {
@@ -372,7 +392,13 @@ export async function collectDoctorReport(deps: DoctorDependencies = {}): Promis
     check('installation.mode', 'Installation', mode === 'none' ? 'fail' : 'pass', mode === 'none' ? 'No CCG managed installation found' : `CCG ${mode} mode`),
   ]
   if (workflowInstalled && Object.keys(config).length > 0) checks.push(check('routing.backends', 'Model routing', invalid ? 'fail' : 'pass', invalid ? 'Invalid or unsupported backend routing' : names.join(', '), 'Reconfigure frontend, backend and review routing with npx ccg-ros2-workflow.'))
-  if (mode === 'claude' || mode === 'both') checks.push(...await claudeChecks(installDir, commandFiles))
+  if (workflowInstalled) checks.push(...await claudeChecks(installDir, commandFiles))
+  if (workflowInstalled || nativeManifests[0]) {
+    const performance = record(config.performance)
+    const native = performance.skillsMode !== 'legacy' && (performance.skillsMode === 'native' || Array.isArray(performance.skillsProfile) || nativeManifests[0])
+    const entries = await remainingLegacyEntries(installDir, native)
+    if (entries.length) checks.push(check('claude.legacy-skills', 'Legacy skill files', 'warn', entries.join(', '), 'Review preserved files and remove obsolete commands manually. Re-run init to clean unmodified legacy entries.'))
+  }
   if (mode === 'codex' || mode === 'both') checks.push(...await codexChecks(codexDir, managedAgents))
   if (mode === 'codex') checks.push(...await standaloneDelegationChecks(installDir, codexDir, home, platform, exec))
   if (!pureClaude && workflowInstalled) {

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activateNativeSkills, generateNativeSkillRules } from '../skill-activation'
 import { injectHookConfig } from '../installer-template'
+import { collectInvocableSkills, generateCommandContent } from '../skill-registry'
 import { runSkillsCommand, manageSkillsMenu } from '../../commands/skills'
 import inquirer from 'inquirer'
 
@@ -51,6 +52,17 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await fs.rm(root, { recursive: true, force: true }) })
 
 describe('live native skill activation', () => {
+  it('cleans the previous bundle when a standalone skills command activates native mode', async () => {
+    const commands = join(installDir, 'commands/ccg')
+    await fs.mkdir(commands, { recursive: true })
+    const quality = collectInvocableSkills(join(templates, 'skills')).find(skill => skill.name === 'verify-quality')!
+    await fs.writeFile(join(commands, 'verify-quality.md'), generateCommandContent(quality, join(installDir, 'skills/ccg')))
+    await fs.writeFile(join(commands, 'personal.md'), 'my command')
+    await runSkillsCommand('install', ['quality'], { templatesDir, json: true })
+    expect(await fs.readdir(commands)).toEqual(['personal.md'])
+    expect(await fs.readFile(join(commands, 'personal.md'), 'utf8')).toBe('my command')
+    expect(state.config.performance.skillsMode).toBe('native')
+  })
   it('switches legacy Hook after standalone install/remove and preserves the custom body', async () => {
     expect(await hookContext('Please explain redis caching')).toContain('LEGACY_CACHE_CONTENT')
     await runSkillsCommand('install', ['quality'], { templatesDir, json: true })

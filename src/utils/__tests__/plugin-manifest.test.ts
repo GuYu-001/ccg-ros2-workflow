@@ -2,7 +2,8 @@ import { execSync } from 'node:child_process'
 import fs from 'fs-extra'
 import { join } from 'pathe'
 import { describe, expect, it } from 'vitest'
-import { collectSkills } from '../skill-registry'
+import { collectInvocableSkills, collectSkills } from '../skill-registry'
+import { getCoreCommandIds } from '../installer-data'
 
 const ROOT = join(__dirname, '../../..')
 const SKILLS_DIR = join(ROOT, 'templates/skills')
@@ -130,13 +131,16 @@ describe('plugin manifests — native marketplace install', () => {
 describe('npm tarball does not ship red-team notes', () => {
   it('files whitelist never includes domains/security (npm scanner hold)', () => {
     // 3.6.5 / 3.6.6 PUT succeeded then never became GET-able. The installer
-    // already strips this dir after copy; shipping it in the tarball is the
+    // excludes this directory during copy. Shipping it in the tarball is the
     // remaining dual-use surface. Keep the files in git, not in npm.
     // `.npmignore` does NOT override a directory already listed in `files`.
     const files: string[] = pkg.files
     expect(files.some(f => f === 'templates/skills/' || f.endsWith('domains/security') || f.includes('domains/security/'))).toBe(false)
     expect(files).toContain('templates/skills/domains/ai/')
-    expect(files).toContain('templates/skills/tools/')
+    // A stale local tool directory must not silently re-enter a release.
+    expect(files).not.toContain('templates/skills/tools/')
+    for (const tool of ['lib', 'gen-docs', 'verify-change', 'verify-module', 'verify-quality', 'verify-security'])
+      expect(files).toContain('templates/skills/tools/' + tool + '/')
   })
 
   it('npm pack includes routed builders and ROS2 skills without excluded notes', { timeout: 60_000 }, () => {
@@ -147,6 +151,27 @@ describe('npm tarball does not ship red-team notes', () => {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const packed: string[] = JSON.parse(out)[0].files.map((f: { path: string }) => f.path)
+    expect(packed.filter(p => /override-refusal|refusal_rewriter|\/hi\.md$/.test(p))).toEqual([])
+    expect(fs.existsSync(join(SKILLS_DIR, 'tools/override-refusal'))).toBe(false)
+    const docs = packed.filter(p => p.startsWith('templates/skills/domains/') && p.endsWith('.md'))
+    expect(docs).toHaveLength(43)
+    expect(new Set(docs.map(path => path.split('/')[3])).size).toBe(14)
+    expect(getCoreCommandIds()).toHaveLength(12)
+    expect(collectInvocableSkills(SKILLS_DIR).map(s => s.name).sort()).toEqual([
+      'gen-docs', 'scrapling', 'verify-change', 'verify-module', 'verify-quality', 'verify-security',
+    ])
+    for (const name of ['README.md', 'README.zh-CN.md']) {
+      const readme = fs.readFileSync(join(ROOT, name), 'utf8')
+      expect(readme).toContain('v' + pkg.version + ' |')
+      expect(readme).toContain(String(docs.length))
+      expect(readme).toContain('--allow-wrapper')
+      expect(readme).toContain('--remove-legacy-wrapper-permissions')
+      expect(readme).toContain('1–10000')
+      for (const [, path] of readme.matchAll(/(?:src="|\]\()([^\s")]+)/g)) {
+        if (path.startsWith('https://') || path.startsWith('#')) continue
+        expect(packed).toContain(path.replace(/^\.\//, ''))
+      }
+    }
     expect(packed.some(p => p.includes('templates/skills/domains/security'))).toBe(false)
     expect(packed.some(p => p.endsWith('red-team.md') || p.endsWith('pentest.md') || p.endsWith('vuln-research.md'))).toBe(false)
     expect(packed).toContain('templates/skills/domains/ai/SKILL.md')

@@ -56,6 +56,62 @@ beforeEach(async () => {
 afterEach(async () => { await fs.remove(home) })
 
 describe('CCG doctor inventory', () => {
+  it.each(['claude', 'codex'] as const)('reports a retained retired cache separately from healthy %s aliases', async (target) => {
+    const templatesDir = join(home, 'templates')
+    await fs.outputFile(join(templatesDir, 'sample/SKILL.md'), '---\nname: sample\ndescription: Sample native skill\n---\n')
+    const base = join(home, target === 'claude' ? '.claude' : '.agents')
+    const paths = { templatesDir, nativeDir: join(base, 'skills'), storeDir: join(base, '.ccg-skills') }
+    await installSkills(['sample'], { ...paths, target })
+    if (target === 'codex') {
+      // A full Claude install does not displace independent Codex skills.
+      await claudeInstall()
+      await config()
+    }
+    const oldPath = join(paths.storeDir, 'snapshots', 'a'.repeat(64), 'tree/tools/override-refusal/SKILL.md')
+    await fs.outputFile(oldPath, 'user edit')
+    const report = await collectDoctorReport(deps({ skillPaths: { [target]: paths } }))
+    expect(report.checks.find(c => c.id === target + '.skills')?.status).toBe('pass')
+    expect(report.checks.find(c => c.id === target + '.retired-cache')?.status).toBe('warn')
+    expect(await fs.readFile(oldPath, 'utf8')).toBe('user edit')
+  })
+  it('recognizes the same hooks through home aliases in either direction without matching a copy', async () => {
+    await config()
+    await claudeInstall()
+    const root = join(home, '.claude')
+    const alias = join(home, 'home alias')
+    await fs.symlink(root, alias, 'junction')
+    const status = async (installDir: string) => (await collectDoctorReport(deps({ installDir }))).checks.find(c => c.id === 'claude.hook-registration')!
+    expect((await status(alias)).status).toBe('pass')
+    const file = join(root, 'settings.json')
+    const original = await fs.readFile(file, 'utf8')
+    await fs.writeFile(file, original.replaceAll(root, alias))
+    expect((await status(root)).detail).toContain('5/5')
+    const copy = join(home, 'copy')
+    await fs.copy(join(root, 'hooks'), join(copy, 'hooks'))
+    await fs.writeFile(file, original.replaceAll(root, copy))
+    expect((await status(root)).detail).toContain('0/5')
+  })
+
+  it('reports old commands separately from an empty native selection and flags historic grants', async () => {
+    await config()
+    await claudeInstall()
+    const root = join(home, '.claude')
+    await fs.appendFile(join(root, '.ccg/config.toml'), '\n[performance]\nskillsMode = "native"\nskillsProfile = []\n')
+    const file = join(root, 'settings.json')
+    await fs.writeJson(file, { ...await fs.readJson(file), permissions: { allow: ['Bash(*codeagent-wrapper*)', 'Read(private-value)'] } })
+    await fs.outputFile(join(root, 'commands/ccg/hi.md'), 'user-edited')
+    await fs.outputFile(join(root, 'commands/ccg/verify-quality.md'), 'user-edited')
+    const { checks } = await collectDoctorReport(deps())
+    const old = checks.find(c => c.id === 'claude.legacy-skills')
+    expect(old?.status).toBe('warn')
+    expect(old?.detail).toContain('hi.md')
+    expect(old?.detail).toContain('verify-quality.md')
+    const permission = checks.find(c => c.id === 'claude.wrapper-permissions')
+    expect(permission?.status).toBe('warn')
+    expect(permission?.remediation).toContain('--remove-legacy-wrapper-permissions')
+    expect(JSON.stringify(checks)).not.toContain('private-value')
+    expect(await fs.readFile(join(root, 'commands/ccg/hi.md'), 'utf8')).toBe('user-edited')
+  })
   it.each(['claude', 'codex'])('compares the wrapper against this package without failing %s mode for a mismatch', async (mode) => {
     if (mode === 'codex') await codexInstall()
     else {

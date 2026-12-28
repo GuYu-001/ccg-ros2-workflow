@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="assets/logo/ccg-logo-cropped.png" alt="CCG Workflow" width="400">
+<img src="https://raw.githubusercontent.com/GuYu-001/ccg-ros2-workflow/main/assets/logo/ccg-logo-cropped.png" alt="CCG Workflow" width="400">
 
 [![GitHub stars](https://img.shields.io/github/stars/GuYu-001/ccg-ros2-workflow?style=social)](https://github.com/GuYu-001/ccg-ros2-workflow)
 [![NPM Downloads](https://img.shields.io/npm/dt/ccg-ros2-workflow?style=flat-square&color=blue)](https://www.npmjs.com/package/ccg-ros2-workflow)
@@ -17,9 +17,20 @@
 
 </div>
 
-## 从 3.7 升级
+## 安装与升级
 
-3.8.0-ros2.1 继续使用 Claude 编排、Codex 底层控制和 Antigravity 上层应用。安装器从本仓库的 `preset` 下载包装器，先用 `SHA256SUMS` 校验，再检查版本 `5.17.0-ros2.1`。校验失败会终止安装，保留原包装器。发布前请按[本地验证与升级指南](./docs/upgrade-3.8-ros2.md)试用源码。
+`3.8.0-ros2.1` 已于 2026-12-27 [发布到 npm](https://www.npmjs.com/package/ccg-ros2-workflow/v/3.8.0-ros2.1)。本分支的修复始于 `3.8.0-ros2.2`。先用 `npm view ccg-ros2-workflow dist-tags.latest` 核对版本。若仍为 `3.8.0-ros2.1`，请按[升级指南](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/upgrade-3.8-ros2.md)在临时目录验证源码。确认新版本可用后运行下列命令。
+
+```bash
+npx ccg-ros2-workflow@latest update
+npx ccg-ros2-workflow@latest doctor --json
+```
+
+新版安装器从本仓库的 `preset-5.17.0-ros2.2` 下载包装器，依次检查 `SHA256SUMS` 和版本。检查失败时保留原包装器。旧版 npm 客户端继续使用 `preset`。
+
+- 已移除会改写会话的 `/ccg:hi`。迁移只清理能确认归属且未修改的旧技能文件，不读取或改写会话记录。切换原生模式时，`--skills none` 清空受管入口，`doctor` 会列出保留的旧文件。
+- 安装和 API 配置默认不新增 Bash 权限。仅在需要自动批准该包装器的所有参数时使用 `init --allow-wrapper`。卸载只撤回本工具新增且尚未修改的规则。
+- 对于没有归属记录的旧通配规则，先检查 `~/.claude/settings.json` 中的 `permissions.allow`。确认后可在 `init` 或 `uninstall` 时显式添加 `--remove-legacy-wrapper-permissions`。这会删除三种匹配的历史规则，包括自行添加的同名条目。
 
 ## 只安装需要的 Skills
 
@@ -58,7 +69,7 @@ Claude Code 使用 `/ccg-verify-quality`，Codex 使用 `$ccg-verify-quality`。
 
 默认面向实体机器人的 **ROS2 Humble**，执行时以项目实际发行版和工作空间为准。`/ccg:go` 读取 `package.xml`、colcon 包拓扑、launch、参数和接口，将 `perception`、`control`、`navigation`、`manipulation`、`hardware`、`upper-app` 映射到对应 `ros2-*` 技能。原生模式只加载已选择且可发现的技能，兼容模式读取全量资源。
 
-七个模型后端统一采用 ROS2 分工：**backend 底层控制**负责 C++ `rclcpp`、驱动、实时控制和 `ros2_control`；**frontend 上层应用**负责 Python `rclpy`、launch、参数、RViz/Gazebo 和 Nav2/MoveIt 配置。[54 个角色提示词清单](./docs/ros2-prompt-inventory.md) 列出了全部文件及引用方。角色覆盖 package 边界、`.msg/.srv/.action`、Topic/Service/Action 与 QoS 兼容性、生命周期、executor/callback group、tf2 和硬件安全。
+七个模型后端统一采用 ROS2 分工：**backend 底层控制**负责 C++ `rclcpp`、驱动、实时控制和 `ros2_control`；**frontend 上层应用**负责 Python `rclpy`、launch、参数、RViz/Gazebo 和 Nav2/MoveIt 配置。[54 个角色提示词清单](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/ros2-prompt-inventory.md) 列出了全部文件及引用方。角色覆盖 package 边界、`.msg/.srv/.action`、Topic/Service/Action 与 QoS 兼容性、生命周期、executor/callback group、tf2 和硬件安全。
 
 一条命令，描述你要做什么，引擎自动处理一切。
 
@@ -69,7 +80,7 @@ npx ccg-ros2-workflow    # 60 秒安装
 ## 架构
 
 <div align="center">
-<img src="assets/readme/architecture-zh.png" alt="CCG 架构" width="800">
+<img src="https://raw.githubusercontent.com/GuYu-001/ccg-ros2-workflow/main/assets/readme/architecture-zh.png" alt="CCG 架构" width="800">
 </div>
 
 **Claude Code** 是主控编排器。它分析你的意图、选择策略、管理整个工作流。**Hook 引擎**每轮注入状态，确保 Claude 永不丢失上下文 —— 即使上下文被压缩。**codeagent-wrapper**（编译的 Go 二进制）作为桥梁，将 Claude 连接到外部模型进行并行分析和审查。
@@ -170,15 +181,25 @@ ROS2 软件质量门在硬件隔离或仿真配置下执行 `colcon build`、`co
 
 ROS2 代码变更还须执行上述共用软件与部署质量门。Codex 工作流 Hook 根据任务意图、变更路径和暂存/未暂存差异识别电机/执行器控制、急停、实时循环、CAN/串口写及安全限位，要求独立安全审查。这些提醒不能代替硬件安全系统。
 
-### 100+ 域知识秘典
+### 领域参考资料
 
-领域知识同时覆盖通用工程与六个 ROS2 专项领域：
+仓库包含 50 份领域 Markdown 文件。npm 分发 14 个领域的 43 份文件，其中包含六个 ROS2 专项领域。`domains/security` 下的 7 份参考资料仅保留在仓库，`verify-security` 检查工具随 npm 包提供。
 
-`安全` · `架构` · `DevOps` · `AI/MLOps` · `开发语言` · `基础设施` · `移动端` · `数据工程` · `编排` · `ROS2 上层应用` · `ROS2 感知` · `ROS2 控制` · `ROS2 导航` · `ROS2 操作` · `ROS2 硬件`
+`架构` · `DevOps` · `AI/MLOps` · `开发语言` · `基础设施` · `移动端` · `数据工程` · `编排` · `ROS2 上层应用` · `ROS2 感知` · `ROS2 控制` · `ROS2 导航` · `ROS2 操作` · `ROS2 硬件`
 
 ## 命令
 
-### 默认安装的 12 个命令（含下方 5 个 OpenSpec 命令）
+### 12 个核心工作流命令（含 5 个 OpenSpec 命令）
+
+工作流模式与技能选择相互独立。默认兼容技能包另外生成上表的 5 个质量命令和 `/ccg:scrapling`，共 6 个额外入口。选择原生技能后，只为选中的技能注册入口。
+
+| 安装方式 | 质量检查调用示例 |
+|---|---|
+| 兼容技能包或 Claude Code 插件 | `/ccg:verify-quality` |
+| Claude Code 原生技能 | `/ccg-verify-quality` |
+| Codex 原生技能 | `$ccg-verify-quality` |
+
+下表列出核心命令。
 
 | 命令 | 说明 |
 |------|------|
@@ -200,7 +221,7 @@ ROS2 代码变更还须执行上述共用软件与部署质量门。Codex 工作
 | `/ccg:spec-impl` | 按规范实施 + 归档 |
 | `/ccg:spec-review` | 双模型交叉审查 |
 
-### Legacy 模式（额外 18 个命令）
+### Legacy 工作流模式（额外 18 个工作流命令）
 
 包括 `/ccg:workflow`、`/ccg:plan`、`/ccg:execute`、`/ccg:frontend`、`/ccg:backend`、`/ccg:analyze`、`/ccg:debug`、`/ccg:optimize`、`/ccg:test`、`/ccg:review`、`/ccg:team` 等。
 
@@ -220,7 +241,7 @@ npx ccg-ros2-workflow init --skip-prompt
 
 默认 ROS2 上层应用后端 Antigravity 需要 `agy` 支持 `--output-format stream-json`。选择 Antigravity 时，安装器会检查 `agy --help`，无法确认支持时会给出提示。若缺少该选项，请运行 `agy update`，然后用 `npx ccg-ros2-workflow doctor` 复查。
 
-wrapper 5.17.0-ros2.1 不会把 `--skip-permissions` 或 `CODEAGENT_SKIP_PERMISSIONS` 传给 agy。要配置 Antigravity 的权限，请用 `CODEAGENT_AGY_SETTINGS` 指向 agy 的设置文件，并确认 `agy --help` 列出了 `--settings`。
+wrapper 5.17.0-ros2.2 不会把 `--skip-permissions` 或 `CODEAGENT_SKIP_PERMISSIONS` 传给 agy。要配置 Antigravity 的权限，请用 `CODEAGENT_AGY_SETTINGS` 指向 agy 的设置文件，并确认 `agy --help` 列出了 `--settings`。
 
 **方式 B：原生插件（仅技能，零依赖，v3.5.1+）**
 
@@ -295,7 +316,7 @@ reviewEffort = "high"
 | `CCG_GUARDS` | 关闭 | 用逗号组合 `ros2`、`long-command`、`wrapper-concurrency`、`repeat-failure`，或用 `all` |
 | `CCG_GUARD_MODE` | `warn` | `warn` 提示，`block` 拒绝命中的调用 |
 | `CCG_GUARD_MAX_COLCON` | `4` | `ros2` 检查显式指定的并行编译任务数 |
-| `CODEX_TIMEOUT` | `7200` | Wrapper 超时（秒） |
+| `CODEX_TIMEOUT` | `7200` | `1–10000` 按秒处理。更大的整数按毫秒换算，向下取整到秒。无效值或非正数使用默认值 |
 | `CODEAGENT_POST_MESSAGE_DELAY` | `5` | 完成后延迟（秒） |
 | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | 未设置 | 设为 `1` 启用 Agent Teams 并行 |
 
@@ -349,4 +370,4 @@ MIT
 
 ---
 
-v3.8.0-ros2.1 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](./CONTRIBUTING.md)
+v3.8.0-ros2.2 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/CONTRIBUTING.md)

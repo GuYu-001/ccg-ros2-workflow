@@ -6,8 +6,11 @@ import fs from 'fs-extra'
 import inquirer from 'inquirer'
 import ora from 'ora'
 import { homedir } from 'node:os'
-import { join } from 'pathe'
+import { join, relative } from 'pathe'
+import { plainEntry } from '../utils/skill-manager-files'
+import { preserveUpdateFiles } from '../utils/legacy-skills'
 import { checkForUpdates, compareVersions } from '../utils/version'
+import { getWorkflowById } from '../utils/installer-data'
 import { readCcgConfig, writeCcgConfig } from '../utils/config'
 import { snapshotSafe } from '../utils/backup'
 import { migrateToV1_4_0, needsMigration } from '../utils/migration'
@@ -174,7 +177,7 @@ export async function update(timing: InstallTiming = {}): Promise<void> {
     }
 
     // Pass localVersion as fromVersion for accurate display
-    const fromVersion = needsWorkflowUpdate ? localVersion : currentVersion
+    const fromVersion = localVersion !== '0.0.0' ? localVersion : currentVersion
     await performUpdate(fromVersion, latestVersion || currentVersion, hasUpdate, timing)
   }
   catch (error) {
@@ -433,12 +436,15 @@ async function performUpdate(fromVersion: string, toVersion: string, isNewVersio
   const backedUp: string[] = []
   try {
     for (const dir of backupTargets) {
+      const path = relative(installDir, dir)
+      if (await plainEntry(installDir, path + BACKUP_SUFFIX))
+        throw new Error('Review the existing rollback directory before retrying: ' + dir + BACKUP_SUFFIX)
+      const current = await plainEntry(installDir, path)
+      if (current && !current.isDirectory()) throw new Error('Refusing linked or invalid installation directory: ' + dir)
+    }
+    for (const dir of backupTargets) {
       if (await fs.pathExists(dir)) {
         const backupPath = dir + BACKUP_SUFFIX
-        // Clean up leftover backups from previous failed update
-        if (await fs.pathExists(backupPath)) {
-          await fs.remove(backupPath)
-        }
         await fs.move(dir, backupPath)
         backedUp.push(dir)
       }
@@ -448,6 +454,7 @@ async function performUpdate(fromVersion: string, toVersion: string, isNewVersio
   catch (error) {
     // Backup failed — restore what we moved and abort
     spinner.warn(`Backup failed: ${error}`)
+    process.exitCode = 1
     for (const dir of backedUp) {
       const backupPath = dir + BACKUP_SUFFIX
       try {
@@ -472,21 +479,23 @@ async function performUpdate(fromVersion: string, toVersion: string, isNewVersio
 
     // Step 5: Verify new installation actually produced files
     const commandsDir = join(installDir, 'commands', 'ccg')
-    const hasCommands = await fs.pathExists(commandsDir)
-      && (await fs.readdir(commandsDir)).some(f => f.endsWith('.md'))
+    const installed = new Set((await fs.pathExists(commandsDir) ? await fs.readdir(commandsDir, { withFileTypes: true }) : [])
+      .filter(file => file.isFile() && file.name.endsWith('.md'))
+      .map(file => file.name.slice(0, -3)))
 
-    if (hasCommands) {
+    if (installed.size > 0) {
       installSuccess = true
       spinner.succeed(i18n.t('update:installDone'))
 
-      // Read updated config to display installed commands
+      // Include generated skill commands and display only files actually produced
+      // by this installer. Personal commands are restored after the summary.
       const config = await readCcgConfig()
-      if (config?.workflows?.installed) {
-        console.log()
-        console.log(ansis.cyan(i18n.t('update:installed', { count: config.workflows.installed.length })))
-        for (const cmd of config.workflows.installed) {
-          console.log(`  ${ansis.gray('•')} /ccg:${cmd}`)
-        }
+      const ordered = (config?.workflows?.installed ?? []).flatMap(id => getWorkflowById(id)?.commands ?? [id])
+      const commands = new Set([...ordered.filter(cmd => installed.has(cmd)), ...installed])
+      console.log()
+      console.log(ansis.cyan(i18n.t('update:installed', { count: commands.size })))
+      for (const cmd of commands) {
+        console.log(`  ${ansis.gray('•')} /ccg:${cmd}`)
       }
     }
     else {
@@ -508,8 +517,18 @@ async function performUpdate(fromVersion: string, toVersion: string, isNewVersio
 
   // Step 6: Cleanup or rollback
   if (installSuccess) {
-    // Success: remove backups
+    const skillDirs = new Set([join(installDir, 'commands/ccg'), join(installDir, 'skills/ccg')])
+    if (backedUp.some(dir => skillDirs.has(dir))) {
+      try {
+        const saved = await preserveUpdateFiles(installDir, BACKUP_SUFFIX)
+        if (saved) console.warn(ansis.yellow('已保留不同的命令和技能文件 / Preserved differing commands and skills in ' + saved))
+      }
+      catch (error) {
+        console.warn(ansis.yellow(`Review remaining ${BACKUP_SUFFIX} backups before retrying: ${error}`))
+      }
+    }
     for (const dir of backedUp) {
+      if (skillDirs.has(dir)) continue
       try {
         await fs.remove(dir + BACKUP_SUFFIX)
       }
@@ -553,7 +572,7 @@ async function performUpdate(fromVersion: string, toVersion: string, isNewVersio
   console.log()
   console.log(ansis.green.bold(`✅ ${i18n.t('update:updateDone')}`))
   console.log()
-  if (isNewVersion) {
+  if (compareVersions(toVersion, fromVersion) > 0) {
     console.log(ansis.gray(i18n.t('update:upgradedFromTo', { from: fromVersion, to: toVersion })))
   }
   else {

@@ -5,6 +5,9 @@ export interface CliOptions {
   force?: boolean
   skipPrompt?: boolean
   skipMcp?: boolean
+  skills?: string
+  allowWrapper?: boolean
+  removeLegacyWrapperPermissions?: boolean
   frontend?: string
   backend?: string
   installDir?: string

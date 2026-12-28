@@ -1663,7 +1663,7 @@ func TestRunResolveTimeout(t *testing.T) {
 		{"invalid", "invalid", 7200},
 		{"negative", "-100", 7200},
 		{"zero", "0", 7200},
-		{"small milliseconds", "5000", 5000},
+		{"small seconds", "5000", 5000},
 		{"boundary", "10000", 10000},
 		{"above boundary", "10001", 10},
 	}
@@ -2182,7 +2182,7 @@ func TestBackendPrintHelp(t *testing.T) {
 	io.Copy(&buf, r)
 	output := buf.String()
 
-	expected := []string{"codeagent-wrapper", "Usage:", "resume", "CODEX_TIMEOUT", "Exit Codes:"}
+	expected := []string{"codeagent-wrapper", "Usage:", "resume", "CODEX_TIMEOUT", "1-10000 seconds", "default: 7200 seconds", "above 10000", "milliseconds", "Exit Codes:"}
 	for _, phrase := range expected {
 		if !strings.Contains(output, phrase) {
 			t.Errorf("printHelp() missing phrase %q", phrase)
@@ -3059,7 +3059,7 @@ func TestVersionFlag(t *testing.T) {
 		}
 	})
 
-	want := "codeagent-wrapper version 5.17.0-ros2.1\n"
+	want := "codeagent-wrapper version 5.17.0-ros2.2\n"
 
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
@@ -3075,7 +3075,7 @@ func TestVersionShortFlag(t *testing.T) {
 		}
 	})
 
-	want := "codeagent-wrapper version 5.17.0-ros2.1\n"
+	want := "codeagent-wrapper version 5.17.0-ros2.2\n"
 
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
@@ -3091,7 +3091,7 @@ func TestVersionLegacyAlias(t *testing.T) {
 		}
 	})
 
-	want := "codex-wrapper version 5.17.0-ros2.1\n"
+	want := "codex-wrapper version 5.17.0-ros2.2\n"
 
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)

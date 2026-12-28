@@ -3,7 +3,7 @@
 > [根目录](../CLAUDE.md) > **codeagent-wrapper**
 
 **Last Updated**: 2026-12-27
-**Binary Version**: v5.17.0-ros2.1
+**Binary Version**: v5.17.0-ros2.2
 **Go Version**: 1.21+（`go.mod:1`）
 
 ---
@@ -85,7 +85,7 @@ diff、明令禁改文件）与修正调用（按 file:line 改）**不开**，�
 
 | 变量 | 说明 | 默认 |
 |------|------|------|
-| `CODEX_TIMEOUT` | 超时毫秒数（>10000）或秒数 | 7200s |
+| `CODEX_TIMEOUT` | 1–10000 按秒，更大的整数按毫秒换算并向下取整到秒 | 7200s |
 | `CODEX_REQUIRE_APPROVAL` | 启用文件操作审批 | false |
 | `CODEX_DISABLE_SKIP_GIT_CHECK` | 禁止跳过 Git 仓库检查 | false |
 | `CODEAGENT_ASCII_MODE` | 使用 ASCII 状态符（PASS/WARN/FAIL） | false |
@@ -289,9 +289,9 @@ bash build-all.sh
 
 只有推送到 `main` 且包含 `codeagent-wrapper/` 变更时，`.github/workflows/build-binaries.yml` 才自动运行；功能分支的 push 不会发布。也可用 `workflow_dispatch` 手动触发。该工作流会：
 1. 交叉编译 6 个平台二进制（`CGO_ENABLED=0`、`-ldflags="-s -w"`）
-2. 使用 `build-all.sh` 生成并验证 `SHA256SUMS`。验证通过后在 fork 的 `preset` 上传六个平台的文件与校验清单。
+2. 使用 `build-all.sh` 生成并验证 `SHA256SUMS`。验证通过后在 fork 中创建 `preset-<版本>`，上传六个平台的文件与校验清单并回读校验。
 
-**⛔ 禁止未经确认手动 `gh release upload`**——手动上传会覆盖 CI 产物。推送 main 的 wrapper 变更后，上述 workflow 会自动重建 preset Release。
+**⛔ 禁止未经确认手动 `gh release upload`**——手动上传会覆盖 CI 产物。推送 main 的 wrapper 变更后，上述 workflow 会创建版本专属的 preset Release，旧版的 `preset` 保持不变。
 
 ---
 
@@ -301,8 +301,8 @@ bash build-all.sh
 
 | 文件 | 位置 | 当前值 |
 |------|------|--------|
-| `codeagent-wrapper/main.go` | `version = "..."` （`main.go:17`） | `5.17.0-ros2.1` |
-| `src/utils/installer.ts` | `EXPECTED_BINARY_VERSION = '...'` | `5.17.0-ros2.1` |
+| `codeagent-wrapper/main.go` | `version = "..."` （`main.go:17`） | `5.17.0-ros2.2` |
+| `src/utils/installer.ts` | `EXPECTED_BINARY_VERSION = '...'` | `5.17.0-ros2.2` |
 
 两边不一致的后果：用户运行 `npx ccg-ros2-workflow update` 时无法触发 binary 重新下载，继续使用旧版 binary。
 

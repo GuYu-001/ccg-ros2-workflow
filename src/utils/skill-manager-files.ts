@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { SkillMeta } from './skill-registry'
+import { excludedSkillPath } from './skill-registry'
 
 export interface TreeFile { path: string, data: Buffer, mode: number }
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.DS_Store'])
@@ -18,6 +19,27 @@ export async function statMaybe(path: string) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
+}
+
+/** Allow an ancestor alias (not a different installation) in a stored path. */
+export async function sameInstallRoot(current: string, stored: unknown): Promise<boolean> {
+  if (typeof stored !== 'string' || !isAbsolute(stored) || /^[/\\]{2}/.test(stored)) return false
+  if (resolve(current) === stored) return true
+  try { return await fs.realpath(current) === await fs.realpath(stored) }
+  catch { return false }
+}
+
+/** Refuse to traverse a symlink underneath a managed root. */
+export async function plainEntry(root: string, relativePath: string) {
+  let current = root
+  const components = relativePath.split(/[/\\]/)
+  for (const part of components.slice(0, -1)) {
+    current = join(current, part)
+    const parent = await statMaybe(current)
+    if (!parent) return null
+    if (!parent.isDirectory()) throw new Error(`Not a plain directory: ${current}`)
+  }
+  return statMaybe(join(root, relativePath))
 }
 
 /** Resolve ancestor aliases once; refuse an alias at the actual managed root. */
@@ -37,7 +59,7 @@ export async function readTree(root: string): Promise<TreeFile[]> {
     for (const name of (await fs.readdir(dir)).sort()) {
       if (SKIP.has(name)) continue
       const full = join(dir, name)
-      if (relative(root, full).split(sep).slice(0, 2).join('/') === 'domains/security') continue
+      if (excludedSkillPath(relative(root, full))) continue
       const stat = await fs.lstat(full)
       if (stat.isSymbolicLink()) throw new Error(`Template symlink is not supported: ${full}`)
       if (stat.isDirectory()) await walk(full)

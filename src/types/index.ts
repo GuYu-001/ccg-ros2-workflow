@@ -86,6 +86,8 @@ export interface WorkflowConfig {
 
 // 初始化选项
 export interface InitOptions {
+  allowWrapper?: boolean
+  removeLegacyWrapperPermissions?: boolean
   lang?: SupportedLang
   skipPrompt?: boolean
   skipMcp?: boolean // 更新时跳过 MCP 配置
@@ -105,6 +107,7 @@ export interface InstallResult {
   installedSkills?: number
   installedSkillCommands?: number
   installedRules?: boolean
+  warnings?: string[]
   errors: string[]
   configPath: string
   binPath?: string

@@ -4,7 +4,7 @@ CCG-ROS2 让 Claude 编排开发任务，默认由 Codex 负责底层控制、An
 
 ## 使用指南
 
-- [从 3.7 升级到 3.8](./upgrade-3.8-ros2.md) 介绍隔离试用、配置快照、回退、护栏和发布前检查。
+- [安装与升级到 3.8.0-ros2.2](./upgrade-3.8-ros2.md) 介绍版本确认、旧技能清理、包装器授权、配置快照、回退、护栏和发布检查。
 - [ROS2 角色提示词清单](./ros2-prompt-inventory.md) 列出七个后端的 54 个角色文件及工作流引用。
 - [中文使用说明](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/README.zh-CN.md) 包含安装、模型路由和技能选择方法。
 

@@ -11,7 +11,10 @@ import { existingTarget, installedCcgHookTrustEntries, installedHookTemplate, me
 import { PACKAGE_ROOT, detectInstalledMcpServers, injectConfigVariables, injectHookConfig, isMcpAvailable, quoteCommandPath, replaceHomePathsInTemplate } from './installer-template'
 import { readCcgConfig } from './config'
 import { installSkillCommands } from './skill-registry'
-import { syncSkills, installedNames, removeSkills } from './skill-manager'
+import { cleanLegacySkills } from './legacy-skills'
+import { plainEntry, readTree, statMaybe } from './skill-manager-files'
+import { syncWrapperPermission, type WrapperPermissionOptions } from './wrapper-permission'
+import { syncSkills, installedNames, removeSkills, SKILL_MANIFEST_FILE } from './skill-manager'
 import { generateNativeSkillRules } from './skill-activation'
 import { version as packageVersion } from '../../package.json'
 
@@ -75,7 +78,7 @@ export type { SkillMeta } from './skill-registry'
  * Must match the `version` constant in codeagent-wrapper/main.go.
  * When this differs from the installed binary, update triggers re-download.
  */
-export const EXPECTED_BINARY_VERSION = '5.17.0-ros2.1'
+export const EXPECTED_BINARY_VERSION = '5.17.0-ros2.2'
 
 // ═══════════════════════════════════════════════════════
 // Install context — shared across sub-functions
@@ -140,7 +143,8 @@ async function readMcpHashes(installDir: string): Promise<Record<string, string>
 // ═══════════════════════════════════════════════════════
 
 const GITHUB_REPO = 'GuYu-001/ccg-ros2-workflow'
-const RELEASE_TAG = 'preset'
+// Older npm releases pin the unversioned preset. Never replace it on upgrade.
+const RELEASE_TAG = `preset-${EXPECTED_BINARY_VERSION}`
 
 /** Download binaries only from this fork's preset release. */
 const BINARY_SOURCES = [
@@ -393,6 +397,15 @@ async function removeDirCollectMdNames(dir: string): Promise<string[]> {
   return names
 }
 
+/** A historical empty manifest can still have obsolete cached resources.
+ * Keep cleanup under the skill manager lock, including an empty selection. */
+async function removeNativeSelection(options: { target: 'claude', nativeDir: string, storeDir: string }) {
+  if (!await statMaybe(join(options.storeDir, SKILL_MANIFEST_FILE))) return []
+  const selected = await installedNames(options)
+  await removeSkills(selected, options)
+  return selected
+}
+
 /**
  * Install skill files from templates/skills/ → ~/.claude/skills/ccg/
  * Includes v1.7.73 legacy layout migration.
@@ -413,10 +426,7 @@ async function installSkillFiles(ctx: InstallContext): Promise<void> {
       nativeDir: join(ctx.installDir, 'skills'),
       storeDir: join(ctx.installDir, '.ccg-skills'),
     }
-    if (ctx.config.skillsMode === 'legacy') {
-      const selected = await installedNames(nativeOptions)
-      if (selected.length) await removeSkills(selected, nativeOptions)
-    }
+    if (ctx.config.skillsMode === 'legacy') await removeNativeSelection(nativeOptions)
     if (ctx.config.skillsProfile !== undefined) {
       const selected = await syncSkills({
         ...nativeOptions, names: ctx.config.skillsProfile,
@@ -447,44 +457,20 @@ async function installSkillFiles(ctx: InstallContext): Promise<void> {
       }
     }
 
-    // Recursive copy: preserves full directory tree
-    // Always overwrite to ensure fresh install gets all files
-    await fs.copy(skillsTemplateDir, skillsDestDir, {
-      overwrite: true,
-      errorOnExist: false,
-    })
-
-    // Drop red-team / pentest notes even when installing from a git checkout.
-    // They are also excluded from the npm tarball (v3.6.7) — npm's publish-time
-    // scanner holds packages that ship them. Copy from GitHub if you need them:
-    //   git clone --depth 1 https://github.com/GuYu-001/ccg-ros2-workflow.git /tmp/ccg
-    //   cp -r /tmp/ccg/templates/skills/domains/security ~/.claude/skills/ccg/domains/security
-    const securityDir = join(skillsDestDir, 'domains', 'security')
-    if (await fs.pathExists(securityDir)) {
-      await fs.remove(securityDir)
+    // Check the destinations before writing. Personal files in this tree are
+    // outside the template inventory, so never render or delete them.
+    const bundle = await readTree(skillsTemplateDir)
+    for (const file of bundle) {
+      const existing = await plainEntry(ctx.installDir, join('skills/ccg', file.path))
+      if (existing && (!existing.isFile() || existing.nlink !== 1))
+        throw new Error('Refusing to replace linked or invalid skill file: ' + file.path)
+    }
+    for (const file of bundle) {
+      const data = file.path.endsWith('.md') ? replaceHomePathsInTemplate(file.data.toString(), ctx.installDir) : file.data
+      await fs.outputFile(join(skillsDestDir, file.path), data, { mode: file.mode })
     }
 
-    // Post-copy: apply template variable replacement to .md files
-    const replacePathsInDir = async (dir: string): Promise<void> => {
-      const entries = await fs.readdir(dir, { withFileTypes: true })
-      for (const entry of entries) {
-        const fullPath = join(dir, entry.name)
-        if (entry.isDirectory()) {
-          await replacePathsInDir(fullPath)
-        }
-        else if (entry.name.endsWith('.md')) {
-          const content = await fs.readFile(fullPath, 'utf-8')
-          const processed = replaceHomePathsInTemplate(content, ctx.installDir)
-          if (processed !== content) {
-            await fs.writeFile(fullPath, processed, 'utf-8')
-          }
-        }
-      }
-    }
-    await replacePathsInDir(skillsDestDir)
-
-    // Post-copy validation: verify at least one SKILL.md was actually copied
-    const installedSkills = await collectSkillNames(skillsDestDir)
+    const installedSkills = bundle.filter(file => /[/\\]SKILL\.md$/.test(file.path))
     ctx.result.installedSkills = installedSkills.length
 
     if (installedSkills.length === 0) {
@@ -1206,7 +1192,7 @@ export async function installWorkflows(
   workflowIds: string[],
   installDir: string,
   force = false,
-  config?: {
+  config?: WrapperPermissionOptions & {
     refreshTemplates?: boolean
     routing?: {
       mode?: string
@@ -1280,6 +1266,13 @@ export async function installWorkflows(
     return ctx.result
   }
 
+  const settings = await statMaybe(join(installDir, 'settings.json'))
+  const ccg = await statMaybe(join(installDir, '.ccg'))
+  if ((settings && !settings.isFile()) || (ccg && !ccg.isDirectory())) {
+    ctx.result.success = false
+    ctx.result.errors.push('Refusing linked or invalid settings.json or .ccg directory')
+    return ctx.result
+  }
   // Ensure base directories
   await fs.ensureDir(join(installDir, 'commands', 'ccg'))
   await fs.ensureDir(join(installDir, '.ccg'))
@@ -1294,6 +1287,9 @@ export async function installWorkflows(
   }
 
   // Execute each install step
+  // Verify ownership and switch aliases before replacing any routing hooks or rules.
+  await installSkillFiles(ctx)
+  if (!ctx.result.success) return ctx.result
   await installCommandFiles(ctx, workflowIds)
   await installEngineFiles(ctx)
   await installHookScripts(ctx)
@@ -1301,7 +1297,6 @@ export async function installWorkflows(
   await installAgentFiles(ctx)
   await fs.writeJson(join(installDir, MCP_HASHES), ctx.mcpHashes, { spaces: 2 })
   await installPromptFiles(ctx)
-  await installSkillFiles(ctx)
   await installSkillGeneratedCommands(ctx)
   await installRuleFiles(ctx)
 
@@ -1316,6 +1311,16 @@ export async function installWorkflows(
     ctx.result.success = false
   }
 
+  if (ctx.result.success && !ctx.result.errors.length) {
+    try {
+      const warnings = await cleanLegacySkills(installDir, ctx.config.skillsProfile !== undefined)
+      warnings.push(...await syncWrapperPermission(installDir, config ?? {}))
+      if (warnings.length) ctx.result.warnings = warnings
+    }
+    catch (error) {
+      ctx.result.errors.push(`Failed to finish skill and permission migration: ${error}`)
+    }
+  }
   if (ctx.result.errors.length > 0) ctx.result.success = false
   ctx.result.configPath = join(installDir, 'commands', 'ccg')
   return ctx.result
@@ -1393,6 +1398,7 @@ export async function refreshMcpDependentFiles(options: {
 
 export interface UninstallResult {
   success: boolean
+  warnings?: string[]
   removedCommands: string[]
   removedPrompts: string[]
   removedAgents: string[]
@@ -1407,7 +1413,7 @@ export interface UninstallResult {
  * Uninstall workflows by removing their command files.
  * @param options.preserveBinary — when true, skip binary removal (used during update)
  */
-export async function uninstallWorkflows(installDir: string, options?: { preserveBinary?: boolean }): Promise<UninstallResult> {
+export async function uninstallWorkflows(installDir: string, options?: { preserveBinary?: boolean, removeLegacyWrapperPermissions?: boolean }): Promise<UninstallResult> {
   const result: UninstallResult = {
     success: true,
     removedCommands: [],
@@ -1421,13 +1427,22 @@ export async function uninstallWorkflows(installDir: string, options?: { preserv
   }
 
   try {
+    const warnings = await syncWrapperPermission(installDir, { ...options, uninstall: true })
+    if (warnings.length) result.warnings = warnings
+  }
+  catch (error) {
+    result.success = false
+    result.errors.push(`Cannot safely update wrapper permissions: ${error}`)
+    return result
+  }
+
+  try {
     const skillOptions = {
       target: 'claude' as const,
       nativeDir: join(installDir, 'skills'),
       storeDir: join(installDir, '.ccg-skills'),
     }
-    const selected = await installedNames(skillOptions)
-    if (selected.length) await removeSkills(selected, skillOptions)
+    const selected = await removeNativeSelection(skillOptions)
     result.removedSkills.push(...selected.map(name => `ccg-${name}`))
   }
   catch (error) {
@@ -1442,12 +1457,32 @@ export async function uninstallWorkflows(installDir: string, options?: { preserv
   const binDir = join(installDir, 'bin')
   const ccgConfigDir = join(installDir, '.ccg')
 
-  // Remove CCG commands directory
+  // Users may keep independent commands and modified skill files inside these
+  // directories. Use the same exact-content migration as a native mode switch.
   try {
-    result.removedCommands = await removeDirCollectMdNames(commandsDir)
+    const commandDir = await plainEntry(installDir, 'commands/ccg')
+    const skillDir = await plainEntry(installDir, 'skills/ccg')
+    const commands = commandDir?.isDirectory() ? await fs.readdir(commandsDir) : []
+    const skills = skillDir?.isDirectory() ? await collectSkillNames(skillsDir) : []
+    const notes = await cleanLegacySkills(installDir, true)
+    if (commandDir?.isDirectory() && (await statMaybe(commandsDir))?.isDirectory()) {
+      const managed = new Set(getAllCommandIds().flatMap(id => getWorkflowById(id)?.commands ?? []))
+      for (const file of commands) {
+        if (!file.endsWith('.md') || !managed.has(basename(file, '.md'))) continue
+        const path = join(commandsDir, file)
+        if ((await statMaybe(path))?.isFile()) await fs.unlink(path)
+      }
+      if (!(await fs.readdir(commandsDir)).length) await fs.rmdir(commandsDir)
+    }
+    for (const file of commands) {
+      if (file.endsWith('.md') && !await statMaybe(join(commandsDir, file))) result.removedCommands.push(basename(file, '.md'))
+    }
+    const remaining = skillDir?.isDirectory() ? await collectSkillNames(skillsDir) : []
+    result.removedSkills.push(...skills.filter(name => !remaining.includes(name)))
+    if (notes.length) result.warnings = [...(result.warnings ?? []), ...notes]
   }
   catch (error) {
-    result.errors.push(`Failed to remove commands directory: ${error}`)
+    result.errors.push(`Failed to remove commands or bundled skills: ${error}`)
     result.success = false
   }
 
@@ -1458,18 +1493,6 @@ export async function uninstallWorkflows(installDir: string, options?: { preserv
   catch (error) {
     result.errors.push(`Failed to remove agents directory: ${error}`)
     result.success = false
-  }
-
-  // Remove CCG skills directory only (skills/ccg/) — preserves user's own skills
-  if (await fs.pathExists(skillsDir)) {
-    try {
-      result.removedSkills.push(...await collectSkillNames(skillsDir))
-      await fs.remove(skillsDir)
-    }
-    catch (error) {
-      result.errors.push(`Failed to remove skills: ${error}`)
-      result.success = false
-    }
   }
 
   // Remove CCG rules files

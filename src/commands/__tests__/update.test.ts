@@ -5,14 +5,17 @@ import { setTimeout as wait } from 'node:timers/promises'
 import fs from 'fs-extra'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { update } from '../update'
+import { initI18n } from '../../i18n'
 
-const child = vi.hoisted(() => ({ home: '', version: '', warning: '', code: 0, spawn: vi.fn() }))
+const child = vi.hoisted(() => ({ home: '', version: '', warning: '', code: 0, spawn: vi.fn(), current: false }))
 vi.mock('node:os', async (original) => ({ ...await original<typeof import('node:os')>(), homedir: () => child.home }))
 vi.mock('../../utils/version', async (original) => ({
   ...await original<typeof import('../../utils/version')>(),
-  checkForUpdates: async () => ({ hasUpdate: true, currentVersion: '3.7.6', latestVersion: '4.0.0' }),
+  checkForUpdates: async () => ({ hasUpdate: !child.current, currentVersion: child.current ? '4.0.0' : '3.7.6', latestVersion: '4.0.0' }),
 }))
-vi.mock('../../utils/config', () => ({ readCcgConfig: async () => null }))
+vi.mock('../../utils/config', () => ({ readCcgConfig: async () => child.current
+  ? { general: { version: '3.7.6-ros2.1' }, workflows: { installed: ['init-project', 'go'] } }
+  : null }))
 vi.mock('../../utils/migration', () => ({ needsMigration: async () => false }))
 vi.mock('inquirer', () => ({ default: { prompt: async () => ({ confirmUpdate: true }) } }))
 vi.mock('node:child_process', async (original) => {
@@ -28,9 +31,14 @@ vi.mock('node:child_process', async (original) => {
 beforeEach(async () => {
   child.home = await fs.mkdtemp(join(tmpdir(), 'ccg-update-'))
   child.code = 0
+  child.current = false
   child.spawn.mockImplementation(() => {
     const proc = new EventEmitter()
-    void fs.outputFile(join(child.home, '.claude/commands/ccg/go.md'), '# updated').then(() => {
+    void fs.outputFile(join(child.home, '.claude/commands/ccg/go.md'), '# updated').then(async () => {
+      if (child.current) {
+        await fs.outputFile(join(child.home, '.claude/commands/ccg/init.md'), '# init')
+        await fs.outputFile(join(child.home, '.claude/commands/ccg/verify-quality.md'), '# generated')
+      }
       process.stdout.write('Child init finished\n')
       if (child.warning) process.stderr.write(child.warning)
       proc.emit('close', child.code, null)
@@ -59,6 +67,52 @@ it.each(['6.0.0', '5.16.1'])('relays the new init result when a future package i
   expect(output).toContain('Child init finished')
   if (child.warning) expect(output).toContain(child.warning.trim())
   else expect(output).not.toMatch(/expected 5\.16\.1|Binary download failed/)
+})
+
+it('shows real command names and a workflow upgrade even if the current CLI is up to date', async () => {
+  child.current = true
+  await initI18n('en')
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  await update()
+  const output = log.mock.calls.flat().join('\n')
+  expect(output).not.toContain('/ccg:init-project')
+  expect(output).toContain('/ccg:init')
+  expect(output).toContain('/ccg:verify-quality')
+  expect(output).toContain('Installed 3 commands')
+  expect(output).toContain('Upgraded from v3.7.6-ros2.1 to v4.0.0')
+  expect(output).not.toContain('Reinstalled')
+})
+
+it('keeps personal commands and sets aside edited legacy entries after a successful child install', async () => {
+  const root = join(child.home, '.claude')
+  await fs.outputFile(join(root, 'commands/ccg/personal.md'), 'custom shortcut')
+  await fs.outputFile(join(root, 'commands/ccg/verify-quality.md'), 'custom verification')
+  await fs.outputFile(join(root, 'skills/ccg/tools/verify-change/SKILL.md'), 'custom skill')
+  await fs.outputFile(join(root, 'commands/ccg/hi.md'), 'user command')
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  await update()
+  expect(await fs.readFile(join(root, 'commands/ccg/personal.md'), 'utf8')).toBe('custom shortcut')
+  const backups = join(root, '.ccg/backups')
+  const saved = (await fs.readdir(backups)).filter(name => name.startsWith('preserved-'))
+  expect(saved).toHaveLength(1)
+  const path = join(backups, saved[0])
+  expect(await fs.readFile(join(path, 'commands/ccg/verify-quality.md'), 'utf8')).toBe('custom verification')
+  expect(await fs.readFile(join(path, 'skills/ccg/tools/verify-change/SKILL.md'), 'utf8')).toBe('custom skill')
+  expect(await fs.readFile(join(path, 'commands/ccg/hi.md'), 'utf8')).toBe('user command')
+  expect(await fs.pathExists(join(root, 'commands/ccg/hi.md'))).toBe(false)
+  expect(warn.mock.calls.flat().join('\n')).toContain(saved[0])
+})
+
+it('does not overwrite rollback data from an unfinished upgrade', async () => {
+  const dir = join(child.home, '.claude/commands/ccg')
+  await fs.outputFile(join(dir, 'personal.md'), 'personal')
+  await fs.outputFile(join(dir + '.ccg-update-bak', 'saved.md'), 'saved')
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  await update()
+  expect(await fs.readFile(join(dir + '.ccg-update-bak', 'saved.md'), 'utf8')).toBe('saved')
+  expect(await fs.readFile(join(dir, 'personal.md'), 'utf8')).toBe('personal')
+  expect(process.exitCode).toBe(1)
 })
 
 it('restores the old commands and returns a nonzero exit code if child init fails', async () => {

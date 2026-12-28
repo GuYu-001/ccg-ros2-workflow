@@ -41,6 +41,104 @@ describe.skipIf(process.platform === 'win32')('CCG hook registration in settings
   }
   afterAll(async () => { for (const d of [...dirs, sandbox]) await fs.remove(d) })
 
+  it('adds a wrapper permission only on request and removes the owned rule after reinstall', async () => {
+    const dir = await fresh()
+    const file = join(dir, 'settings.json')
+    const original = { allow: ['Read(README.md)'], deny: ['Read(.env)'] }
+    await fs.writeJson(file, { permissions: original })
+    await install(dir)
+    expect((await fs.readJson(file)).permissions).toEqual(original)
+    const permission = 'Bash(' + join(dir, 'bin/codeagent-wrapper') + ' *)'
+    for (let i = 0; i < 2; i++) {
+      const result = await installWorkflows(['go'], dir, true, { allowWrapper: true, mcpProvider: 'skip' })
+      expect(result.errors).toEqual([])
+      expect((await fs.readJson(file)).permissions.allow).toEqual(['Read(README.md)', permission])
+    }
+    await install(dir)
+    expect((await uninstallWorkflows(dir)).success).toBe(true)
+    expect((await fs.readJson(file)).permissions).toEqual(original)
+  })
+
+  it('does not take ownership of an identical existing permission, or remove an edited rule', async () => {
+    for (const existing of [true, false]) {
+      const dir = await fresh()
+      const file = join(dir, 'settings.json')
+      const permission = 'Bash(' + join(dir, 'bin/codeagent-wrapper') + ' *)'
+      await fs.writeJson(file, { permissions: { allow: existing ? [permission] : [] } })
+      await installWorkflows(['go'], dir, true, { allowWrapper: true, mcpProvider: 'skip' })
+      const settings = await fs.readJson(file)
+      expect(settings.permissions.allow).toEqual([permission])
+      if (!existing) {
+        settings.permissions.allow[0] = 'Bash(my-wrapper --help)'
+        await fs.writeJson(file, settings)
+      }
+      await uninstallWorkflows(dir)
+      expect((await fs.readJson(file)).permissions).toEqual(settings.permissions)
+    }
+  })
+
+  it('leaves unowned old rules alone unless explicitly asked to remove the exact legacy patterns', async () => {
+    const dir = await fresh()
+    const file = join(dir, 'settings.json')
+    const keep = ['Read(README.md)', 'Bash(codeagent-wrapper --version)']
+    const allow = [...keep, 'Bash(*codeagent-wrapper*)', 'Bash(~/.claude/bin/codeagent-wrapper*)']
+    await fs.writeJson(file, { permissions: { allow } })
+    expect((await install(dir)).warnings?.join(' ')).toContain('--remove-legacy-wrapper-permissions')
+    expect((await fs.readJson(file)).permissions.allow).toEqual(allow)
+    const result = await uninstallWorkflows(dir, { removeLegacyWrapperPermissions: true })
+    expect(result.errors).toEqual([])
+    expect((await fs.readJson(file)).permissions.allow).toEqual(keep)
+  })
+
+  it('revokes the original owned rule when uninstall uses an alias of the installation home', async () => {
+    const dir = await fresh()
+    const root = join(dir, 'home/.claude')
+    await fs.copy(join(dir, 'bin'), join(root, 'bin'))
+    await fs.symlink(join(dir, 'home'), join(dir, 'alias'), 'junction')
+    expect((await installWorkflows(['go'], root, true, { allowWrapper: true, mcpProvider: 'skip' })).success).toBe(true)
+    expect((await uninstallWorkflows(join(dir, 'alias/.claude'))).success).toBe(true)
+    expect((await fs.readJson(join(root, 'settings.json'))).permissions).toBeUndefined()
+  })
+
+  it('refuses a linked settings file without touching its target', async () => {
+    const dir = await fresh()
+    const elsewhere = join(dir, 'personal.json')
+    const user = { permissions: { allow: ['Read(user)'] } }
+    await fs.writeJson(elsewhere, user)
+    await fs.symlink(elsewhere, join(dir, 'settings.json'))
+    expect((await installWorkflows(['go'], dir, true, { allowWrapper: true, mcpProvider: 'skip' })).success).toBe(false)
+    expect((await uninstallWorkflows(dir)).success).toBe(false)
+    expect(await fs.readJson(elsewhere)).toEqual(user)
+  })
+
+  it('preserves duplicated rules when ownership is ambiguous', async () => {
+    const dir = await fresh()
+    const file = join(dir, 'settings.json')
+    await installWorkflows(['go'], dir, true, { allowWrapper: true, mcpProvider: 'skip' })
+    const settings = await fs.readJson(file)
+    settings.permissions.allow.push(settings.permissions.allow[0])
+    await fs.writeJson(file, settings)
+    const result = await uninstallWorkflows(dir)
+    expect(result.warnings?.join(' ')).toContain('Duplicate')
+    expect((await fs.readJson(file)).permissions).toEqual(settings.permissions)
+  })
+
+  it('does not restore a revoked permission during an ordinary update', async () => {
+    const dir = await fresh()
+    const file = join(dir, 'settings.json')
+    await installWorkflows(['go'], dir, true, { allowWrapper: true, mcpProvider: 'skip' })
+    const settings = await fs.readJson(file)
+    expect(settings.permissions?.allow).toHaveLength(1)
+    const old = settings.permissions.allow
+    delete settings.permissions
+    await fs.writeJson(file, settings)
+    await install(dir)
+    expect((await fs.readJson(file)).permissions).toBeUndefined()
+    await fs.writeJson(file, { permissions: { allow: old } })
+    await uninstallWorkflows(dir)
+    expect((await fs.readJson(file)).permissions.allow).toEqual(old)
+  })
+
   it('registers every handler with a timeout in seconds, including the session guard', { timeout: 60_000 }, async () => {
     const dir = await fresh()
     expect((await install(dir)).errors).toEqual([])

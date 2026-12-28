@@ -128,11 +128,11 @@ v1.7.83 将原 1878 行单文件拆分为 5 个聚焦模块，各自边界清晰
 #### Binary 管理（`src/utils/installer.ts:61`）
 
 ```typescript
-const EXPECTED_BINARY_VERSION = '5.17.0-ros2.1'  // 必须与 codeagent-wrapper/main.go 中 version 常量保持一致
+const EXPECTED_BINARY_VERSION = '5.17.0-ros2.2'  // 必须与 codeagent-wrapper/main.go 中 version 常量保持一致
 
 // 仅从 fork 的 preset Release 下载；curl/fetch 回退不切换来源：
 const BINARY_SOURCES = [
-  { name: 'GitHub Release', url: 'https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset', timeoutMs: 120_000 },
+  { name: 'GitHub Release', url: 'https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset-5.17.0-ros2.2', timeoutMs: 120_000 },
 ]
 ```
 
@@ -340,7 +340,7 @@ defineBuildConfig({
 
 3. **binary 不打入 npm 包**（v1.7.77）：CI 交叉编译后上传 fork 的 GitHub preset Release，安装时按需下载。curl 使用系统代理，失败后 fetch 回退仍请求同一 fork 来源，不再使用上游 CDN。
 
-4. **permissions.allow 替代 Hook**（v1.7.89+）：早期用 PreToolUse Hook + jq 实现 codeagent-wrapper 自动授权，依赖 jq 可用性。改为 `permissions.allow: ["Bash(*codeagent-wrapper*)"]` 后跨平台统一，无外部依赖，且可幂等写入。
+4. **包装器授权** 默认不新增 Bash 规则。`init --allow-wrapper` 显式授权当前路径，`utils/wrapper-permission.ts` 跟踪新增权限，卸载只撤销未修改的自有条目。只有显式传入 `--remove-legacy-wrapper-permissions` 才清理历史通配规则。
 
 5. **`pathe` 替代 Node `path`**：统一路径分隔符为 `/`，避免 Windows `\` 导致的路径字符串比较/替换 bug，对模板路径注入尤为重要。
 

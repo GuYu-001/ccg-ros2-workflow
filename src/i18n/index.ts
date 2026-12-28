@@ -254,17 +254,6 @@ const zhCN = {
     commands: {
       includeImpeccable: '安装 Impeccable 上层应用设计工具？（20 个 ROS2系统集成 命令：polish/audit/animate 等）',
     },
-    hooks: {
-      title: 'codeagent-wrapper 自动授权',
-      description: '使用 Hook 自动授权 codeagent-wrapper 命令',
-      installed: 'Hook 已配置（自动授权 codeagent-wrapper）',
-      jqRequired: '自动授权需要 jq 命令',
-      jqInstallHint: '安装方法',
-      jqMac: 'macOS: brew install jq',
-      jqLinux: 'Linux: sudo apt install jq / sudo yum install jq',
-      jqWindows: 'Windows: choco install jq / scoop install jq',
-      jqNotFound: '未检测到 jq，Hook 已写入但需安装 jq 后生效',
-    },
     addToPathManually: '请手动添加到 shell 配置:',
     modes: {
       parallel: '并行模式 - 同时调用多个模型',
@@ -790,17 +779,6 @@ const en: typeof zhCN = {
     },
     commands: {
       includeImpeccable: 'Install Impeccable frontend design tools? (20 ROS2系统集成 commands: polish/audit/animate etc.)',
-    },
-    hooks: {
-      title: 'codeagent-wrapper auto-authorization',
-      description: 'Use Hook to auto-authorize codeagent-wrapper commands',
-      installed: 'Hook configured (auto-authorize codeagent-wrapper)',
-      jqRequired: 'Auto-authorization requires jq command',
-      jqInstallHint: 'Install method',
-      jqMac: 'macOS: brew install jq',
-      jqLinux: 'Linux: sudo apt install jq / sudo yum install jq',
-      jqWindows: 'Windows: choco install jq / scoop install jq',
-      jqNotFound: 'jq not detected. Hook written but requires jq to work',
     },
     addToPathManually: 'Please add to shell config manually:',
     modes: {

@@ -3,8 +3,9 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { version as packageVersion } from '../../package.json'
 import { PACKAGE_ROOT } from './installer-template'
-import { atomicJson, contained, linkedTarget, plainDirectory, prepareSnapshot, readTree, statMaybe, treeDigest } from './skill-manager-files'
-import { collectNativeSkills } from './skill-registry'
+import { atomicJson, contained, linkedTarget, plainDirectory, plainEntry, prepareSnapshot, readTree, statMaybe, treeDigest } from './skill-manager-files'
+import { collectNativeSkills, RETIRED_SKILL, RETIRED_TOOL } from './skill-registry'
+import { cleanRetiredSnapshots } from './legacy-skills'
 import type { SkillMeta } from './skill-registry'
 
 export type SkillTarget = 'claude' | 'codex'
@@ -143,7 +144,7 @@ export async function listSkills(options: SkillManagerOptions = {}): Promise<Ski
     if (record && !health.has(record.snapshot)) health.set(record.snapshot, cacheMatches(paths, record))
     return {
       name, alias: `ccg-${name}`, description: skill?.description ?? '(not in current catalog)', category: skill?.category ?? 'retired',
-      installed: !!record, healthy: record ? await aliasMatches(paths, record) && await health.get(record.snapshot)! : true,
+      installed: !!record, healthy: record ? !!skill && await aliasMatches(paths, record) && await health.get(record.snapshot)! : true,
       ...(record && { version: record.version, path: join(paths.nativeDir, record.alias) }),
     }
   }))
@@ -230,8 +231,8 @@ async function mutate(action: Action, requested: string[], options: SkillManager
   return withLock(paths, async () => {
     const previous = await readManifest(paths)
     await assertOwnership(paths, previous)
-    const names = action === 'update' ? previous.skills.map(s => s.name) : requested
-    const catalog = action === 'remove' ? [] : getSkillCatalog(paths)
+    const names = action === 'update' ? previous.skills.map(s => s.name).filter(name => name !== RETIRED_SKILL) : requested
+    const catalog = action === 'remove' && names.length === previous.skills.length ? [] : getSkillCatalog(paths)
     if (action !== 'remove') {
       for (const name of names) {
         if (!catalog.some(s => s.name === name)) throw new Error(`Unknown skill: ${name}`)
@@ -241,13 +242,35 @@ async function mutate(action: Action, requested: string[], options: SkillManager
       }
     }
     else if (names.some(n => !previous.skills.some(s => s.name === n))) throw new Error('Only managed skills can be removed')
-    const keep = action === 'sync' || action === 'update' ? [] : previous.skills.filter(s => !names.includes(s.name))
-    const snapshot = action !== 'remove' && names.length ? await prepareSnapshot(paths.storeDir, paths.templatesDir, paths.version, catalog) : null
-    const added = snapshot ? names.map((name) => {
+    const retained = action === 'sync' || action === 'update' ? [] : previous.skills.filter(s => s.name !== RETIRED_SKILL && !names.includes(s.name))
+    const keep: ManagedSkill[] = []
+    const refresh = action === 'remove' ? [] : [...names]
+    // A partial install/remove can retain a reference to a pre-migration
+    // snapshot. Move its remaining aliases together before cleaning it.
+    const stale = new Map<string, boolean>()
+    for (const record of retained) {
+      if (!stale.has(record.snapshot)) {
+        const base = join('snapshots', record.snapshot)
+        const legacy = await plainEntry(paths.storeDir, join(base, 'tree', RETIRED_TOOL))
+          || await plainEntry(paths.storeDir, join(base, 'entries', RETIRED_SKILL))
+        stale.set(record.snapshot, !!legacy && await cacheMatches(paths, record))
+        if (legacy && !stale.get(record.snapshot)) console.warn('Modified skill cache preserved: ' + record.name)
+      }
+      if (stale.get(record.snapshot) && catalog.some(s => s.name === record.name)) refresh.push(record.name)
+      else keep.push(record)
+    }
+    const snapshot = refresh.length ? await prepareSnapshot(paths.storeDir, paths.templatesDir, paths.version, catalog) : null
+    const added = snapshot ? refresh.map((name) => {
       return { name, alias: `ccg-${name}`, target: join(snapshot.root, 'entries', name), snapshot: snapshot.key, digest: snapshot.digest, version: paths.version }
     }) : []
     const next = { ...emptyManifest(paths), skills: [...keep, ...added].sort((a, b) => a.name.localeCompare(b.name)) }
     await applyManifest(paths, previous, next)
+    // Only after the new manifest is durable may old snapshot contents change.
+    try {
+      const notes = await cleanRetiredSnapshots(paths.storeDir, new Set(next.skills.map(s => s.snapshot)))
+      for (const note of notes) console.warn(note)
+    }
+    catch (error) { console.warn('Could not clean obsolete skill files:', (error as Error).message) }
     return next.skills.map(s => s.name)
   })
 }

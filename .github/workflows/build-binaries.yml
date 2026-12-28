@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -29,7 +31,7 @@ jobs:
           echo "### Build artifacts" >> $GITHUB_STEP_SUMMARY
           ls -lh ../artifacts/ | awk 'NR>1{printf "- `%s` (%s)\n", $NF, $5}' >> $GITHUB_STEP_SUMMARY
 
-      - name: Verify binary revisions before replacing preset
+      - name: Verify binary revisions and wrapper version
         run: |
           set -euo pipefail
           binaries=(artifacts/codeagent-wrapper-*)
@@ -45,32 +47,28 @@ jobs:
             fi
             echo "$binary: verified $GITHUB_SHA"
           done
+          tag=$(bash .github/scripts/check-preset.sh --tag)
+          [[ "$(artifacts/codeagent-wrapper-linux-amd64 --version)" == "codeagent-wrapper version ${tag#preset-}" ]]
+          (cd artifacts && sha256sum --check SHA256SUMS)
 
-      - name: Delete existing preset release
-        run: gh release delete preset --yes --cleanup-tag 2>/dev/null || true
+      - name: Publish a versioned preset without overwriting earlier clients
         env:
           GH_TOKEN: ${{ github.token }}
-
-      - name: Create preset release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: preset
-          name: "Pre-built Binaries (codeagent-wrapper)"
-          body: |
-            Pre-compiled `codeagent-wrapper` binaries for all supported platforms.
-            SHA256SUMS covers all six executables.
-            Automatically downloaded during `npx ccg-ros2-workflow` installation.
-
-            | File | Platform | Architecture |
-            |------|----------|-------------|
-            | `codeagent-wrapper-darwin-amd64` | macOS | Intel x64 |
-            | `codeagent-wrapper-darwin-arm64` | macOS | Apple Silicon |
-            | `codeagent-wrapper-linux-amd64` | Linux | x64 |
-            | `codeagent-wrapper-linux-arm64` | Linux | ARM64 |
-            | `codeagent-wrapper-windows-amd64.exe` | Windows | x64 |
-            | `codeagent-wrapper-windows-arm64.exe` | Windows | ARM64 |
-
-            > This release is automatically updated when `codeagent-wrapper/` source changes.
-          files: artifacts/*
-          prerelease: true
-          make_latest: false
+        run: |
+          set -euo pipefail
+          tag=$(bash .github/scripts/check-preset.sh --tag)
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" artifacts/* --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "codeagent-wrapper ${tag#preset-}" \
+              --notes "Six builds for macOS, Linux and Windows on amd64 and arm64. Check the files against SHA256SUMS."
+          fi
+          # A retry may verify a prior upload, but must never replace it.
+          dest=$(mktemp -d)
+          trap 'rm -rf "$dest"' EXIT
+          gh release download "$tag" --dir "$dest"
+          cmp artifacts/SHA256SUMS "$dest/SHA256SUMS" || {
+            echo "::error::Preset content differs. Use a new wrapper version for changed binaries."
+            exit 1
+          }
+          (cd "$dest" && sha256sum --check SHA256SUMS)
+          echo "Verified $tag on GitHub" >> "$GITHUB_STEP_SUMMARY"

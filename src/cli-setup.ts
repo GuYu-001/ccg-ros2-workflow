@@ -114,6 +114,8 @@ export async function setupCommands(cli: CAC): Promise<void> {
     .option('--frontend, -F <models>', i18n.t('cli:help.optionDescriptions.frontendModels'))
     .option('--backend, -B <models>', i18n.t('cli:help.optionDescriptions.backendModels'))
     .option('--skills <names>', 'Native skills: comma-separated names, all, or none')
+    .option('--allow-wrapper', 'Allow Bash commands starting with this installation’s wrapper path')
+    .option('--remove-legacy-wrapper-permissions', 'Remove the three historical wrapper permission patterns from settings.json')
     .option('--install-dir, -d <path>', i18n.t('cli:help.optionDescriptions.installDir'))
     .action(async (options: CliOptions) => {
       if (options.lang) {
@@ -224,10 +226,12 @@ export async function setupCommands(cli: CAC): Promise<void> {
   // Uninstall CCG (Claude Code mode): non-interactive
   cli
     .command('uninstall', 'Uninstall CCG workflows from ~/.claude/ (non-interactive)')
-    .action(async () => {
+    .option('--remove-legacy-wrapper-permissions', 'Remove the three historical wrapper permission patterns from settings.json')
+    .action(async (options: CliOptions) => {
       const installDir = join(homedir(), '.claude')
       await snapshotSafe('uninstall')
-      const result = await uninstallWorkflows(installDir)
+      const result = await uninstallWorkflows(installDir, { removeLegacyWrapperPermissions: options.removeLegacyWrapperPermissions === true })
+      for (const note of result.warnings ?? []) console.warn(ansis.yellow(note))
       if (result.success) {
         console.log(ansis.green('✓ CCG uninstalled'))
         if (result.removedCommands.length > 0) console.log(ansis.gray(`  Commands: ${result.removedCommands.length} removed`))

@@ -19,7 +19,7 @@ on:
       dry_run:
         description: 'Pack and validate without actually publishing'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -28,14 +28,14 @@ permissions:
 jobs:
   verify-preset:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify preset wrapper version
+      - name: Verify six preset checksums and the Linux wrapper version
         run: bash .github/scripts/check-preset.sh
 
   publish:
@@ -45,6 +45,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Deliberately NO `registry-url` here. Setting it makes setup-node write an
       # .npmrc containing //registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN},
@@ -92,16 +94,10 @@ jobs:
           fi
           echo "Tag and package.json agree on $PKG"
 
-      # Guard against re-running a tag whose version is already live — npm
-      # would reject it anyway, but this fails fast with a readable reason.
-      - name: Check version is not already published
+      - name: Check package contents and confirm the version is unused
         run: |
-          PKG="$(node -p "require('./package.json').version")"
-          if npm view "ccg-ros2-workflow@$PKG" version >/dev/null 2>&1; then
-            echo "::error::ccg-ros2-workflow@$PKG is already on npm"
-            exit 1
-          fi
-          echo "$PKG is not yet published"
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/npm-pack.json"
+          node .github/scripts/check-npm.mjs --preflight
 
       # Any configured credential silently disables the OIDC exchange, and the
       # registry then answers the anonymous PUT with a 404 that explains nothing.
@@ -116,19 +112,16 @@ jobs:
 
       - name: Diagnose OIDC availability
         run: |
-          echo "npm             : $(npm --version)"
-          echo "node            : $(node --version)"
-          echo "registry        : $(npm config get registry)"
-          echo "userconfig      : ${NPM_CONFIG_USERCONFIG:-<unset>}"
-          echo "OIDC req url set: ${ACTIONS_ID_TOKEN_REQUEST_URL:+yes}"
-          echo "OIDC req tok set: ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+yes}"
-          echo "--- npm config (token lines stripped) ---"
-          npm config list 2>&1 | grep -viE 'token|password|auth' || true
+          echo "npm $(npm --version), node $(node --version)"
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            echo "::error::Missing GitHub OIDC context. Check the id-token permission."
+            exit 1
+          fi
 
       # Fork versions (X.Y.Z-ros2.N) are prereleases: npm 11 requires an explicit tag, and the CLI resolves updates via latest.
       - name: Publish (dry run)
         if: inputs.dry_run
-        run: npm publish --dry-run --tag latest --provenance --access public --loglevel verbose
+        run: npm publish --dry-run --ignore-scripts --tag latest --provenance --access public --loglevel verbose
 
       # Verbose is required to see the OIDC exchange line:
       #   npm http fetch POST <201|404> .../oidc/token/exchange/package/ccg-ros2-workflow
@@ -149,32 +142,21 @@ jobs:
         if: ${{ !inputs.dry_run }}
         run: |
           set +e
-          out=$(npm publish --tag latest --provenance --access public --loglevel verbose 2>&1)
+          out=$(npm publish --ignore-scripts --tag latest --provenance --access public --loglevel verbose 2>&1)
           code=$?
           printf '%s\n' "$out"
           if [ "$code" -eq 0 ]; then
             exit 0
           fi
-          if printf '%s\n' "$out" | grep -qiE 'Cannot publish over previously staged version|code E409'; then
+          if printf '%s\n' "$out" | grep -qiF 'Cannot publish over previously staged version'; then
             echo "Version already staged by an earlier run — waiting for npm's publish-time scan to promote it"
             exit 0
           fi
+          if printf '%s\n' "$out" | grep -qiE 'ENEEDAUTH|E401|E403|E404|404 .*oidc/token/exchange'; then
+            echo "::error::Verify the npm Trusted Publisher for ccg-ros2-workflow. It must match GuYu-001/ccg-ros2-workflow, publish.yml and environment npm-publish. A dry run cannot verify that relationship."
+          fi
           exit "$code"
 
-      # `+ pkg@version` is not enough. Fail unless the registry actually
-      # serves the version. Budget matches npm's documented scan window
-      # (typically 5 min, up to 15+): 45 × 20s = 15 min.
-      - name: Verify published version is on the registry
+      - name: Verify the public tarball, source commit, provenance and latest tag
         if: ${{ !inputs.dry_run }}
-        run: |
-          PKG="$(node -p "require('./package.json').version")"
-          for i in $(seq 1 45); do
-            if npm view "ccg-ros2-workflow@$PKG" version >/dev/null 2>&1; then
-              echo "ccg-ros2-workflow@$PKG is live on the registry"
-              exit 0
-            fi
-            echo "attempt $i/45: ccg-ros2-workflow@$PKG not visible yet (npm scan), waiting 20s"
-            sleep 20
-          done
-          echo "::error::ccg-ros2-workflow@$PKG is still not on the registry after 15 min. If the publish 409'd as staged, npm may be holding it for review — check the maintainer email, do not bump the version."
-          exit 1
+        run: node .github/scripts/check-npm.mjs --published
