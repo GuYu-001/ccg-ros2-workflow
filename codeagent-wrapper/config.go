@@ -5,12 +5,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // Config holds CLI configuration
 type Config struct {
+	Access             string
 	Mode               string // "new" or "resume"
 	Task               string
 	SessionID          string
@@ -39,19 +42,32 @@ type ParallelConfig struct {
 
 // TaskSpec describes an individual task entry in the parallel config
 type TaskSpec struct {
-	ID            string   `json:"id"`
-	Task          string   `json:"task"`
-	WorkDir       string   `json:"workdir,omitempty"`
-	Dependencies  []string `json:"dependencies,omitempty"`
-	SessionID     string   `json:"session_id,omitempty"`
-	Backend       string   `json:"backend,omitempty"`
-	Progress      bool     `json:"-"`
-	Mode          string   `json:"-"`
-	UseStdin      bool     `json:"-"`
-	GeminiModel   string   `json:"-"`
-	GrokModel     string   `json:"-"`
-	KimiModel     string   `json:"-"`
-	OpencodeModel string   `json:"-"`
+	MinTests         int      `json:"min_tests,omitempty"`
+	VerificationKind string   `json:"verification_kind,omitempty"`
+	Role             string   `json:"-"`
+	Risk             string   `json:"risk,omitempty"`
+	ReviewInputs     []string `json:"review_inputs,omitempty"`
+	Resources        []string `json:"resources,omitempty"`
+	Worktree         string   `json:"worktree,omitempty"`
+	Writes           []string `json:"writes,omitempty"`
+	Verification     string   `json:"verification,omitempty"`
+	Inputs           []string `json:"inputs,omitempty"`
+	RequiresVerified []string `json:"requires_verified,omitempty"`
+	After            []string `json:"after,omitempty"`
+	Access           string   `json:"access,omitempty"`
+	ID               string   `json:"id"`
+	Task             string   `json:"task"`
+	WorkDir          string   `json:"workdir,omitempty"`
+	Dependencies     []string `json:"dependencies,omitempty"`
+	SessionID        string   `json:"session_id,omitempty"`
+	Backend          string   `json:"backend,omitempty"`
+	Progress         bool     `json:"-"`
+	Mode             string   `json:"-"`
+	UseStdin         bool     `json:"-"`
+	GeminiModel      string   `json:"-"`
+	GrokModel        string   `json:"-"`
+	KimiModel        string   `json:"-"`
+	OpencodeModel    string   `json:"-"`
 	// Model / Effort: resolved values for this task's backend. In parallel
 	// configs they can also come from per-task `model:` / `effort:` lines.
 	Model   string          `json:"-"`
@@ -62,12 +78,18 @@ type TaskSpec struct {
 
 // TaskResult captures the execution outcome of a task
 type TaskResult struct {
-	TaskID    string `json:"task_id"`
-	ExitCode  int    `json:"exit_code"`
-	Message   string `json:"message"`
-	SessionID string `json:"session_id"`
-	Error     string `json:"error"`
-	LogPath   string `json:"log_path"`
+	FilesScanned   int    `json:"files_scanned,omitempty"`
+	Worktree       string `json:"worktree,omitempty"`
+	Verification   string `json:"verification,omitempty"`
+	InputRevision  string `json:"input_revision,omitempty"`
+	EvidenceDigest string `json:"evidence_digest,omitempty"`
+	EvidencePath   string `json:"evidence_path,omitempty"`
+	TaskID         string `json:"task_id"`
+	ExitCode       int    `json:"exit_code"`
+	Message        string `json:"message"`
+	SessionID      string `json:"session_id"`
+	Error          string `json:"error"`
+	LogPath        string `json:"log_path"`
 	// Structured report fields
 	Coverage       string   `json:"coverage,omitempty"`        // extracted coverage percentage (e.g., "92%")
 	CoverageNum    float64  `json:"coverage_num,omitempty"`    // numeric coverage for comparison
@@ -154,6 +176,7 @@ func parseParallelConfig(data []byte) (*ParallelConfig, error) {
 		content := strings.TrimSpace(parts[1])
 
 		task := TaskSpec{WorkDir: defaultWorkdir}
+		fields := map[string]bool{}
 		for _, line := range strings.Split(meta, "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" {
@@ -161,12 +184,38 @@ func parseParallelConfig(data []byte) (*ParallelConfig, error) {
 			}
 			kv := strings.SplitN(line, ":", 2)
 			if len(kv) != 2 {
-				continue
+				return nil, fmt.Errorf("task #%d: invalid metadata line", taskIndex)
 			}
 			key := strings.TrimSpace(kv[0])
 			value := strings.TrimSpace(kv[1])
 
+			if fields[key] || value == "" && key != "dependencies" {
+				return nil, fmt.Errorf("task #%d: duplicate or empty %q", taskIndex, key)
+			}
+			fields[key] = true
 			switch key {
+			case "risk":
+				if value != "low" && value != "medium" && value != "high" {
+					return nil, fmt.Errorf("invalid risk level")
+				}
+				task.Risk = value
+			case "worktree":
+				task.Worktree = value
+			case "min_tests":
+				n, err := strconv.Atoi(value)
+				if err != nil || n < 1 || n > 100000000 {
+					return nil, fmt.Errorf("invalid min_tests")
+				}
+				task.MinTests = n
+			case "verification_kind":
+				if value != "quality" && value != "tests" {
+					return nil, fmt.Errorf("unknown verification_kind")
+				}
+				task.VerificationKind = value
+			case "verification":
+				task.Verification = value
+			case "access":
+				task.Access = value
 			case "id":
 				task.ID = value
 			case "workdir":
@@ -180,14 +229,78 @@ func parseParallelConfig(data []byte) (*ParallelConfig, error) {
 				task.Model = value
 			case "effort":
 				task.Effort = value
-			case "dependencies":
-				for _, dep := range strings.Split(value, ",") {
-					dep = strings.TrimSpace(dep)
-					if dep != "" {
-						task.Dependencies = append(task.Dependencies, dep)
+			case "dependencies", "requires_verified", "after", "inputs", "writes", "resources", "review_inputs":
+				if value == "" {
+					continue
+				}
+				items := strings.Split(value, ",")
+				for i, v := range items {
+					items[i] = strings.TrimSpace(v)
+					if items[i] == "" {
+						return nil, fmt.Errorf("task #%d: empty %s value", taskIndex, key)
 					}
 				}
+				switch key {
+				case "dependencies":
+					task.Dependencies = items
+				case "requires_verified":
+					task.RequiresVerified = items
+				case "after":
+					task.After = items
+				case "resources":
+					task.Resources = items
+				case "writes":
+					task.Writes = items
+				case "review_inputs":
+					task.ReviewInputs = items
+				case "inputs":
+					task.Inputs = items
+				}
+			default:
+				return nil, fmt.Errorf("task #%d: unsupported field %q", taskIndex, key)
 			}
+		}
+		task.Role = roleName(content)
+		if len(task.ReviewInputs) > 0 {
+			if task.Role != "reviewer" || len(task.Writes) > 0 || task.Verification != "" {
+				return nil, fmt.Errorf("review_inputs requires a non-writing reviewer role")
+			}
+			for _, name := range task.ReviewInputs {
+				if err := checkRelative(name); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if (task.Verification != "") != (len(task.Inputs) > 0) {
+			return nil, fmt.Errorf("task %s: verification and inputs must be specified together", task.ID)
+		}
+		if task.Verification == "" && (task.MinTests > 0 || task.VerificationKind != "") {
+			return nil, fmt.Errorf("verification source is required")
+		}
+		if task.VerificationKind == "quality" && (task.MinTests > 0 || filepath.Ext(task.Verification) != ".json") {
+			return nil, fmt.Errorf("quality requires JSON without min_tests")
+		}
+		if task.Verification != "" {
+			ext := filepath.Ext(task.Verification)
+			if checkRelative(task.Verification) != nil || ext != ".json" && ext != ".xml" {
+				return nil, fmt.Errorf("task %s: verification must be a relative JSON or JUnit XML file", task.ID)
+			}
+			for _, name := range task.Inputs {
+				if checkRelative(name) != nil || strings.EqualFold(name, task.Verification) {
+					return nil, fmt.Errorf("task %s: invalid input %q", task.ID, name)
+				}
+			}
+		}
+		for _, name := range task.RequiresVerified {
+			if !slices.Contains(task.Dependencies, name) {
+				task.Dependencies = append(task.Dependencies, name)
+			}
+		}
+		for _, name := range task.After {
+			if slices.Contains(task.Dependencies, name) {
+				return nil, fmt.Errorf("task %s: conflicting dependency on %q", task.ID, name)
+			}
+			task.Dependencies = append(task.Dependencies, name)
 		}
 
 		if task.Mode == "" {
@@ -235,6 +348,7 @@ func parseArgs() (*Config, error) {
 	backendName := defaultBackendName
 	skipPermissions := envFlagEnabled("CODEAGENT_SKIP_PERMISSIONS")
 	progress := false
+	access := ""
 	var modelOpts ModelOptions
 	filtered := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -250,6 +364,23 @@ func parseArgs() (*Config, error) {
 			continue
 		}
 		switch {
+		case arg == "--access", strings.HasPrefix(arg, "--access="):
+			if access != "" {
+				return nil, fmt.Errorf("duplicate --access")
+			}
+			if arg == "--access" {
+				i++
+				if i >= len(args) {
+					return nil, fmt.Errorf("missing --access value")
+				}
+				access = args[i]
+			} else {
+				access = strings.TrimPrefix(arg, "--access=")
+			}
+			if access == "" {
+				return nil, fmt.Errorf("missing --access value")
+			}
+			continue
 		case arg == "--lite", arg == "-L":
 			liteMode = true
 			continue
@@ -389,6 +520,11 @@ func parseArgs() (*Config, error) {
 		}
 	}
 
+	resolved, err := resolveAccess(cfg.Backend, access, isReadRole(cfg.Task), withMCP)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Access = resolved
 	return cfg, nil
 }
 

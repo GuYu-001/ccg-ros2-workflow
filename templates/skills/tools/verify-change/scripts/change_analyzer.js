@@ -6,7 +6,7 @@ const path = require("path");
 const fs = require("fs");
 const { parseCliArgs, buildReport, hasFatal, DASH, resolveExecutable, childProcessEnv } = require(path.join(__dirname, '..', '..', 'lib', 'shared.js'));
 
-const CODE_EXT = new Set([".py",".go",".rs",".ts",".js",".jsx",".tsx",".java",".c",".cpp",".h",".hpp"]);
+const CODE_EXT = new Set([".py",".go",".rs",".ts",".js",".jsx",".tsx",".java",".c",".cpp",".h",".hpp",".cc",".cxx"]);
 const DOC_EXT = new Set([".md",".rst",".txt",".adoc"]);
 const TEST_PATTERNS = ["test_","_test.",".test.","spec_","_spec.","/tests/","/test/","/__tests__/"];
 const CONFIG_FILES = new Set(["package.json","pyproject.toml","go.mod","cargo.toml","pom.xml","makefile","dockerfile"]);

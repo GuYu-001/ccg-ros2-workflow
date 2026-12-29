@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -179,5 +179,38 @@ describe.skipIf(isWin)('hooks: git runs without a shell and outside the cwd sear
     const { dir } = project()
     expect(utils.resolveExecutable('git', { PATH: `.${delimiter}${delimiter}rel/bin` })).toBeNull()
     expect(utils.resolveExecutable('git', { PATH: dir })).toBe(join(dir, 'git'))
+  })
+})
+
+describe('verify-quality: distinguish coverage from a successful process', () => {
+  const scan = (dir: string, ...options: string[]) => {
+    const proc = spawnSync(process.execPath, [join(tools, 'verify-quality/scripts/quality_checker.js'), dir, '--json', ...options], { encoding: 'utf8' })
+    return { code: proc.status, ...JSON.parse(proc.stdout) }
+  }
+
+  it('does not certify an empty directory or a ROS parameter file', () => {
+    expect(scan(writeScan({}))).toMatchObject({ code: 0, report_version: 2, status: 'not_applicable', passed: null, files_considered: 0 })
+    const dir = writeScan({ 'params.yaml': 'speed: 1' })
+    expect(scan(dir)).toMatchObject({ status: 'not_applicable', files_considered: 1, files_scanned: 0, skipped_by_extension: { '.yaml': 1 }, passed: null })
+    expect(scan(dir, '--require-coverage')).toMatchObject({ code: 3, passed: null })
+    expect(scan(dir, '--report-version=1')).toMatchObject({ code: 0, report_version: 1, passed: false })
+  })
+
+  it('counts C/C++ sources and headers but reports partial coverage of mixed inputs', () => {
+    const dir = writeScan({ 'a.h': '', 'b.hpp': '', 'c.cc': '', 'D.CXX': 'int x;' })
+    expect(scan(dir)).toMatchObject({ code: 0, files_scanned: 4, status: 'passed', passed: true })
+    fs.writeFileSync(join(dir, 'params.yml'), 'speed: 1')
+    expect(scan(dir, '--require-coverage')).toMatchObject({ code: 3, files_scanned: 4, files_considered: 5, status: 'partial', passed: null })
+    expect(scan(join(dir, 'b.hpp'))).toMatchObject({ files_scanned: 1, status: 'passed', checked_files: [join(dir, 'b.hpp')] })
+  })
+
+  it('returns a distinct operational error for missing paths', () => {
+    expect(scan(join(writeScan({}), 'absent'))).toMatchObject({ code: 2, status: 'error', error_count: 1, files_scanned: 0, passed: false })
+  })
+
+  it.skipIf(isWin)('never counts a symlink to an external file as checked', () => {
+    const dir = writeScan({})
+    fs.symlinkSync(join(writeScan({ 'f.py': 'pass' }), 'f.py'), join(dir, 'f.py'))
+    expect(scan(dir)).toMatchObject({ status: 'not_applicable', passed: null, skipped_symlinks: 1, files_scanned: 0 })
   })
 })

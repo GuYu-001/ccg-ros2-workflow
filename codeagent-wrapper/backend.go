@@ -86,18 +86,15 @@ func buildClaudeArgs(cfg *Config, targetArg string) []string {
 	if cfg == nil {
 		return nil
 	}
-	args := []string{"-p"}
-	// The wrapper is only ever invoked for autonomous orchestration sub-tasks
-	// (review / analysis / implementation), never interactively. Claude must run
-	// non-interactively like the gemini backend's `-y`: without bypassing
-	// permissions, the headless `-p` reviewer blocks on tool-permission gates
-	// while consuming tokens and never returns a result (#143). The old
-	// `cfg.SkipPermissions` gate was effectively dead — no caller set it.
-	args = append(args, "--dangerously-skip-permissions")
-
-	// Prevent infinite recursion: disable all setting sources (user, project, local)
-	// This ensures a clean execution environment without CLAUDE.md or skills that would trigger codeagent
-	args = append(args, "--setting-sources", "")
+	// Keep host permission settings. Suppress command recursion without
+	// removing user, project and local settings (including deny rules).
+	args := []string{"-p", "--disable-slash-commands"}
+	if !cfg.WithMCP || cfg.Access == "read-only" {
+		args = append(args, "--strict-mcp-config")
+	}
+	if cfg.Access == "read-only" {
+		args = append(args, "--tools", "Read,Glob,Grep")
+	}
 
 	if cfg.Mode == "resume" {
 		if cfg.SessionID != "" {
@@ -136,6 +133,9 @@ func buildAntigravityArgs(cfg *Config, targetArg string) []string {
 
 	// ROS2: preserve agy's permission checks. Global skip flags and environment
 	// defaults must not grant permission for an unattended robotics task.
+	if cfg.Access == "plan" {
+		args = append(args, "--mode", "plan", "--sandbox")
+	}
 	if cfg.Mode == "resume" && cfg.SessionID != "" {
 		args = append(args, "--conversation", cfg.SessionID)
 	}
@@ -205,9 +205,7 @@ func buildGrokArgs(cfg *Config, targetArg string) []string {
 
 	// Grok CLI (native Rust binary, no .cmd shim) takes the prompt via -p on
 	// every platform — multi-line args survive CreateProcess/execve intact.
-	// --always-approve mirrors gemini's -y: the wrapper only ever runs
-	// autonomous orchestration sub-tasks, never interactive sessions.
-	args := []string{"--always-approve", "--output-format", "streaming-json"}
+	args := []string{"--output-format", "streaming-json"}
 
 	if model := modelFor(cfg, "grok"); model != "" {
 		args = append(args, "-m", model)
@@ -330,7 +328,7 @@ func buildGeminiArgs(cfg *Config, targetArg string) []string {
 	}
 
 	// Existing args
-	args = append(args, "-o", "stream-json", "-y")
+	args = append(args, "-o", "stream-json")
 
 	// Same MCP skip as codex (~/.gemini/settings.json is mirrored by CCG's MCP
 	// sync too). Gemini has no clean disable switch and its PolicyEngine rejects

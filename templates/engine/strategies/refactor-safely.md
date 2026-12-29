@@ -166,10 +166,12 @@ ROS2 变更先执行 `phase-guide.md § 11`（与 Phase 2 同一基线环境的 
 
 **Task 更新**：`status → "archived"`
 
-**归档任务**：
+**归档当前任务**
+
+核对终态和任务目录。归档只移动当前任务到 `.ccg/tasks/archive/YYYY-MM/`，清除对应的工作树选择。已获本地提交授权时在同一条命令后加 `--commit`，仅提交本任务。遇到同名归档、目录异常或提交失败时保留现场，核对路径与暂存区。
+
 ```bash
-mkdir -p .ccg/tasks/archive/$(date +%Y-%m) && mv .ccg/tasks/{task-name} .ccg/tasks/archive/$(date +%Y-%m)/
-git add .ccg/tasks/ && git commit -m "chore: archive ccg task"
+ccg-ros2-workflow task "{task-name}" --archive
 ```
 
 ---

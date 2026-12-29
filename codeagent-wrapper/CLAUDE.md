@@ -3,7 +3,7 @@
 > [根目录](../CLAUDE.md) > **codeagent-wrapper**
 
 **Last Updated**: 2026-12-27
-**Binary Version**: v5.17.0-ros2.2
+**Binary Version**: v5.17.0-ros2.3
 **Go Version**: 1.21+（`go.mod:1`）
 
 ---
@@ -58,7 +58,10 @@ codeagent-wrapper --cleanup
 | `--lite` / `-L` | 精简模式：关闭 Web UI，加快响应 | 关 |
 | `--parallel` | 并行模式，从 stdin 读取多任务配置 | — |
 | `--full-output` | 并行模式输出完整消息（传统模式） | 关（默认摘要） |
-| `--skip-permissions` | 兼容旧参数，agy 不接收此开关 | 关 |
+| `--access` | host、read-only、workspace-write 或 plan，能力按后端核对 | host |
+| `--schedule=ready` | 就绪调度，见[协作指南](../docs/collaboration.md) | layered |
+| `--run-id` / `--attempt` | 工作树本地只追加记录，已有轮次不可覆盖 | 关闭 |
+| `--skip-permissions` | 旧参数兼容解析，所有后端忽略 | 关 |
 | `--version` / `-v` | 打印版本 | — |
 | `--help` / `-h` | 打印帮助 | — |
 | `--cleanup` | 清理过期日志文件 | — |
@@ -86,7 +89,7 @@ diff、明令禁改文件）与修正调用（按 file:line 改）**不开**，�
 | 变量 | 说明 | 默认 |
 |------|------|------|
 | `CODEX_TIMEOUT` | 1–10000 按秒，更大的整数按毫秒换算并向下取整到秒 | 7200s |
-| `CODEX_REQUIRE_APPROVAL` | 启用文件操作审批 | false |
+| `CODEX_REQUIRE_APPROVAL` | 兼容旧设置，默认保留后端审批 | 无需设置 |
 | `CODEX_DISABLE_SKIP_GIT_CHECK` | 禁止跳过 Git 仓库检查 | false |
 | `CODEAGENT_ASCII_MODE` | 使用 ASCII 状态符（PASS/WARN/FAIL） | false |
 | `CODEAGENT_LITE_MODE` | 精简模式 | false |
@@ -304,8 +307,8 @@ bash build-all.sh
 
 | 文件 | 位置 | 当前值 |
 |------|------|--------|
-| `codeagent-wrapper/main.go` | `version = "..."` （`main.go:17`） | `5.17.0-ros2.2` |
-| `src/utils/installer.ts` | `EXPECTED_BINARY_VERSION = '...'` | `5.17.0-ros2.2` |
+| `codeagent-wrapper/main.go` | `version = "..."` （`main.go:17`） | `5.17.0-ros2.3` |
+| `src/utils/installer.ts` | `EXPECTED_BINARY_VERSION = '...'` | `5.17.0-ros2.3` |
 
 两边不一致的后果：用户运行 `npx ccg-ros2-workflow update` 时无法触发 binary 重新下载，继续使用旧版 binary。
 

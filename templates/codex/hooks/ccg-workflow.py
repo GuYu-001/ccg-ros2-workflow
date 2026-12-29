@@ -62,7 +62,7 @@ def find_project_root():
     """Walk up to find .ccg/ or .git/"""
     d = os.environ.get("CODEX_PROJECT_DIR", os.getcwd())
     for _ in range(20):
-        if os.path.isdir(os.path.join(d, ".ccg")) or os.path.isdir(os.path.join(d, ".git")):
+        if os.path.isdir(os.path.join(d, ".ccg")) or os.path.exists(os.path.join(d, ".git")):
             return d
         parent = os.path.dirname(d)
         if parent == d:
@@ -71,27 +71,76 @@ def find_project_root():
     return None
 
 
-def get_active_task(root):
-    """Find the most recent in_progress task."""
-    tasks_dir = os.path.join(root, ".ccg", "tasks")
-    if not os.path.isdir(tasks_dir):
-        return None
-    for name in sorted(os.listdir(tasks_dir), reverse=True):
-        if name == "archive":
+def task_selection(root):
+    """Use the same worktree-local pointer as the Claude and CLI readers."""
+    directory = Path(root) / ".ccg" / "tasks"
+    live = []
+    if (not directory.is_dir() or directory.is_symlink()
+            or directory.parent.is_symlink()):
+        return None, []
+    for entry in directory.iterdir():
+        if entry.name == "archive" or entry.is_symlink() or not entry.is_dir():
             continue
-        task_file = os.path.join(tasks_dir, name, "task.json")
-        if not os.path.isfile(task_file):
-            continue
+        file = entry / "task.json"
         try:
-            with open(task_file, encoding="utf-8") as f:
-                task = json.load(f)
-            if not _is_terminal_status(task.get("status")):
-                task["_dir"] = os.path.join(tasks_dir, name)
-                task["_name"] = name
-                return task
-        except Exception:
+            if not file.is_file() or file.is_symlink() or file.stat().st_size > 1024 * 1024:
+                continue
+            task = json.loads(file.read_text(encoding="utf-8"))
+            if not isinstance(task, dict) or _is_terminal_status(task.get("status")):
+                continue
+            if task.get("branch") is not None and not isinstance(task["branch"], str):
+                continue
+            live.append(dict(task, _dir=str(entry), _name=entry.name))
+        except (ValueError, OSError):
             continue
-    return None
+
+    def git(*args):
+        result = _run_git(root, list(args))
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    git_dir, branch, ref, pin = None, None, None, {}
+    try:
+        git_dir = git("rev-parse", "--absolute-git-dir")
+        if git_dir:
+            branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
+            commit = None if branch else git("rev-parse", "--verify", "HEAD")
+            ref = branch or ("@" + commit if commit else None)
+            pointer = Path(git_dir) / "ccg-active-task.json"
+            if pointer.is_file() and not pointer.is_symlink() and pointer.stat().st_size <= 16384:
+                pin = json.loads(pointer.read_text(encoding="utf-8"))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    candidates = [t for t in live if not branch or not t.get("branch") or t["branch"] == branch]
+    if ref and isinstance(pin, dict) and pin.get("ref") == ref:
+        for task in candidates:
+            same_identity = all(
+                key in pin and pin[key] == (task.get(key) if isinstance(task.get(key), str) else None)
+                for key in ("id", "createdAt")
+            )
+            if task["_name"] == pin.get("name") and same_identity:
+                return dict(task, _selection="selected"), candidates
+    same = [t for t in candidates if branch and t.get("branch") == branch]
+    if len(same) == 1:
+        return dict(same[0], _selection="branch"), candidates
+    if (not git_dir or branch) and len(live) == 1 and not live[0].get("branch"):
+        return dict(live[0], _selection="legacy"), candidates
+    return None, candidates
+
+
+def selection_hint(candidates):
+    def label(value):
+        return re.sub(r"[\x00-\x1f\x7f-\x9f<>\u2028\u2029]", " ", value).strip()[:80] if isinstance(value, str) else ""
+
+    choices = " | ".join(
+        " · ".join(filter(None, (label(task.get(key)) for key in ("_name", "currentPhase", "nextAction"))))
+        for task in candidates[:8]
+    )
+    return "Choose a task with ccg-ros2-workflow task <directory>. Candidates: " + choices
+
+
+def get_active_task(root):
+    return task_selection(root)[0]
+
 
 
 def _resolve_exe(name):
@@ -119,7 +168,9 @@ def _run_git(root, args):
     git = _resolve_exe("git")
     if not git:
         raise FileNotFoundError("git")
-    env = dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
+    inherited = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"}
+    env = {key: value for key, value in os.environ.items() if key.upper() not in inherited}
+    env["NoDefaultCurrentDirectoryInExePath"] = "1"
     return subprocess.run(
         [git] + args, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
         env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -180,6 +231,8 @@ def build_guidance(task, progress, root):
     if task:
         parts.append(f"Task: {task.get('title', task.get('id', '?'))} ({task.get('status', '?')})")
         parts.append(f"Complexity: {complexity} | Risk: {task.get('risk', '?')} | Phase: {phase}")
+        if task.get("_selection") and task.get("_dir"):
+            parts.append(f"Selection: {task['_selection']} | Dir: {task['_dir']}")
         if task.get("nextAction"):
             parts.append(f"Next: {task['nextAction']}")
     else:
@@ -257,9 +310,9 @@ def build_guidance(task, progress, root):
     # --- Archive reminder ---
     if phase in ("completed", "done", "finished") or _is_terminal_status(task.get("status")):
         parts.append("")
-        parts.append("⛔ Task completed. You MUST archive it now:")
-        parts.append(f"  mkdir -p .ccg/tasks/archive/$(date +%Y-%m) && mv .ccg/tasks/{task['_name']} .ccg/tasks/archive/$(date +%Y-%m)/")
-        parts.append("  git add .ccg/tasks/ && git commit -m \"chore: archive ccg task\"")
+        parts.append("Confirm the task is finished and record its terminal status in task.json.")
+        parts.append("Archive only that directory with ccg-ros2-workflow task <directory> --archive.")
+        parts.append("Include --commit in that command only when local commits are authorized.")
 
     return parts
 
@@ -283,7 +336,7 @@ def is_sub_agent():
     Codex sub-agents spawned with fork_turns='none' get a clean
     context but inherit the env. The parent sets CODEX_AGENT_TYPE
     or the agent_type is visible in the process env."""
-    if os.environ.get("CODEX_AGENT_TYPE", ""):
+    if os.environ.get("CCG_DELEGATED") == "1" or os.environ.get("CODEX_AGENT_TYPE", ""):
         return True
     if os.environ.get("CODEX_FORK_TURNS", "") == "none":
         return True
@@ -308,9 +361,14 @@ def main():
             }))
             return
 
-        task = get_active_task(root)
-        progress = detect_progress(root)
-        lines = build_guidance(task, progress, root)
+        task, candidates = task_selection(root)
+        if not task and candidates:
+            lines = [selection_hint(candidates)]
+        else:
+            lines = build_guidance(task, detect_progress(root), root)
+            deployment = (task or {}).get("deployment")
+            if isinstance(deployment, dict) and ("hardwareRequest" in deployment or "hardwareAuthorization" in deployment):
+                lines.append("STOP before hardware actions. A saved decision cannot grant access. Check for refusal, withdrawal, expiry or changed scope, and confirm with the user in this session.")
 
         if not lines:
             return

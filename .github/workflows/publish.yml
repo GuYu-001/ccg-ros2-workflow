@@ -42,6 +42,10 @@ jobs:
     needs: verify-preset
     runs-on: ubuntu-latest
     environment: npm-publish
+    outputs:
+      candidate: ${{ steps.candidate.outcome }}
+      identity: ${{ steps.dry.outputs.identity || steps.live.outputs.identity || 'unverified' }}
+      delivery: ${{ steps.public.outcome == 'success' && 'verified' || steps.public.outcome == 'failure' && 'incomplete' || steps.dry.outputs.delivery || steps.live.outputs.delivery || 'not-run' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +71,7 @@ jobs:
       - name: Upgrade npm for OIDC support
         run: |
           npm install -g npm@11
-          echo "npm $(npm --version)"
+          echo "npm $(npm --version), node $(node --version)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install dependencies
         run: npm ci
@@ -95,17 +99,27 @@ jobs:
           echo "Tag and package.json agree on $PKG"
 
       - name: Check package contents and confirm the version is unused
+        id: candidate
         run: |
-          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/npm-pack.json"
+          node .github/scripts/pack-candidate.mjs
           node .github/scripts/check-npm.mjs --preflight
+
+      - name: Archive reviewed npm candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/ccg-ros2-workflow-*.tgz
+            ${{ runner.temp }}/npm-pack.json
 
       # Any configured credential silently disables the OIDC exchange, and the
       # registry then answers the anonymous PUT with a 404 that explains nothing.
       # Fail here instead, with a reason.
       - name: Assert no npm credentials are configured
         run: |
-          if [ -n "${NPM_CONFIG_USERCONFIG:-}" ] && grep -q '_authToken' "$NPM_CONFIG_USERCONFIG" 2>/dev/null; then
-            echo "::error::An npm auth token is configured ($NPM_CONFIG_USERCONFIG) — OIDC trusted publishing would be skipped. Remove registry-url from setup-node."
+          if [[ -n "${NODE_AUTH_TOKEN:-}" || -n "${NPM_TOKEN:-}" ]] || grep -qiE '(_authToken|_auth|_password)[[:space:]]*=' .npmrc "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}" 2>/dev/null; then
+            echo "::error::An npm credential is configured — OIDC trusted publishing would be skipped. Remove registry-url from setup-node."
             exit 1
           fi
           echo "No npm credentials configured; OIDC exchange will be used"
@@ -118,45 +132,47 @@ jobs:
             exit 1
           fi
 
-      # Fork versions (X.Y.Z-ros2.N) are prereleases: npm 11 requires an explicit tag, and the CLI resolves updates via latest.
+      # Capture npm output in memory only. The parser emits fixed labels.
       - name: Publish (dry run)
+        id: dry
         if: inputs.dry_run
-        run: npm publish --dry-run --ignore-scripts --tag latest --provenance --access public --loglevel verbose
+        run: |
+          code=0
+          out=$(npm publish "$TARBALL" --dry-run --ignore-scripts --tag latest --provenance --access public --loglevel verbose --logs-max=0 2>&1) || code=$?
+          printf '%s\n' "$out" | node .github/scripts/publish-result.mjs dry "$code"
 
-      # Verbose is required to see the OIDC exchange line:
-      #   npm http fetch POST <201|404> .../oidc/token/exchange/package/ccg-ros2-workflow
-      # A 404 there means npm has no trusted publisher for the package (check
-      # the package's Access page, not the account settings); 201 means the
-      # exchange succeeded. Provenance signing is Sigstore — it can succeed
-      # while npm auth still failed, so do not treat a signed statement as
-      # proof the tarball landed.
-      #
-      # Since 2026-07-28 npm scans every publish before it is GET-able
-      # (typically ~5 min, up to 15+). A first PUT that prints `+ pkg@version`
-      # occupies the version as *staged*. A second PUT then 409s with
-      # "Cannot publish over previously staged version" even though
-      # `npm view` still 404s. That 409 means "already accepted, wait for
-      # the scan" — not "try a new version".
-      # https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/
       - name: Publish
+        id: live
         if: ${{ !inputs.dry_run }}
         run: |
-          set +e
-          out=$(npm publish --ignore-scripts --tag latest --provenance --access public --loglevel verbose 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ "$code" -eq 0 ]; then
-            exit 0
-          fi
-          if printf '%s\n' "$out" | grep -qiF 'Cannot publish over previously staged version'; then
-            echo "Version already staged by an earlier run — waiting for npm's publish-time scan to promote it"
-            exit 0
-          fi
-          if printf '%s\n' "$out" | grep -qiE 'ENEEDAUTH|E401|E403|E404|404 .*oidc/token/exchange'; then
-            echo "::error::Verify the npm Trusted Publisher for ccg-ros2-workflow. It must match GuYu-001/ccg-ros2-workflow, publish.yml and environment npm-publish. A dry run cannot verify that relationship."
-          fi
-          exit "$code"
+          code=0
+          out=$(npm publish "$TARBALL" --ignore-scripts --tag latest --provenance --access public --loglevel verbose --logs-max=0 2>&1) || code=$?
+          printf '%s\n' "$out" | node .github/scripts/publish-result.mjs live "$code"
 
       - name: Verify the public tarball, source commit, provenance and latest tag
+        id: public
         if: ${{ !inputs.dry_run }}
         run: node .github/scripts/check-npm.mjs --published
+
+  summary:
+    needs: [verify-preset, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Release evidence
+        env:
+          PRESET: ${{ needs.verify-preset.result }}
+          CANDIDATE: ${{ needs.publish.outputs.candidate || 'not-run' }}
+          IDENTITY: ${{ needs.publish.outputs.identity || 'unverified' }}
+          DELIVERY: ${{ needs.publish.outputs.delivery || 'not-run' }}
+        run: |
+          {
+            echo '### CCG release evidence'
+            echo '| Stage | Result |'
+            echo '| --- | --- |'
+            echo "| Preset (six assets, hashes, wrapper) | $PRESET |"
+            echo "| Candidate (manifest and SHA-512) | $CANDIDATE |"
+            echo "| Identity (npm OIDC exchange) | $IDENTITY |"
+            echo "| Public delivery (latest, commit, provenance, downloaded bytes) | $DELIVERY |"
+          } >> "$GITHUB_STEP_SUMMARY"

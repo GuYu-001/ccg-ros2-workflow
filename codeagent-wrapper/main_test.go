@@ -1451,7 +1451,6 @@ func TestRunBuildCodexArgs_NewMode(t *testing.T) {
 	args := buildCodexArgs(cfg, "my task")
 	expected := []string{
 		"e",
-		"--dangerously-bypass-approvals-and-sandbox",
 		"--skip-git-repo-check",
 		"-c", "mcp_servers={}",
 		"-C", "/test/dir",
@@ -1477,7 +1476,6 @@ func TestRunBuildCodexArgs_ResumeMode(t *testing.T) {
 	args := buildCodexArgs(cfg, "-")
 	expected := []string{
 		"e",
-		"--dangerously-bypass-approvals-and-sandbox",
 		"--skip-git-repo-check",
 		"-c", "mcp_servers={}",
 		"--json",
@@ -1502,7 +1500,7 @@ func TestRunBuildCodexArgs_ResumeMode_EmptySessionHandledGracefully(t *testing.T
 
 	cfg := &Config{Mode: "resume", SessionID: "   ", WorkDir: "/test/dir"}
 	args := buildCodexArgs(cfg, "task")
-	expected := []string{"e", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-c", "mcp_servers={}", "-C", "/test/dir", "--json", "task"}
+	expected := []string{"e", "--skip-git-repo-check", "-c", "mcp_servers={}", "-C", "/test/dir", "--json", "task"}
 	if len(args) != len(expected) {
 		t.Fatalf("len mismatch")
 	}
@@ -1582,7 +1580,6 @@ func TestBackendBuildArgs_CodexBackend(t *testing.T) {
 	got := backend.BuildArgs(cfg, "task")
 	want := []string{
 		"e",
-		"--dangerously-bypass-approvals-and-sandbox",
 		"--skip-git-repo-check",
 		"-c", "mcp_servers={}",
 		"-C", "/test/dir",
@@ -1603,7 +1600,7 @@ func TestBackendBuildArgs_ClaudeBackend(t *testing.T) {
 	backend := ClaudeBackend{}
 	cfg := &Config{Mode: "new", WorkDir: defaultWorkdir}
 	got := backend.BuildArgs(cfg, "todo")
-	want := []string{"-p", "--dangerously-skip-permissions", "--setting-sources", "", "--output-format", "stream-json", "--verbose", "todo"}
+	want := []string{"-p", "--disable-slash-commands", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "todo"}
 	if len(got) != len(want) {
 		t.Fatalf("args length=%d, want %d: %v", len(got), len(want), got)
 	}
@@ -1624,7 +1621,7 @@ func TestClaudeBackendBuildArgs_OutputValidation(t *testing.T) {
 	target := "ensure-flags"
 
 	args := backend.BuildArgs(cfg, target)
-	want := []string{"-p", "--dangerously-skip-permissions", "--setting-sources", "", "--output-format", "stream-json", "--verbose", target}
+	want := []string{"-p", "--disable-slash-commands", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", target}
 	if len(args) != len(want) {
 		t.Fatalf("args length=%d, want %d: %v", len(args), len(want), args)
 	}
@@ -1639,7 +1636,7 @@ func TestBackendBuildArgs_GeminiBackend(t *testing.T) {
 	backend := GeminiBackend{}
 	cfg := &Config{Mode: "new"}
 	got := backend.BuildArgs(cfg, "task")
-	want := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "-p", "task"}
+	want := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "-p", "task"}
 	if len(got) != len(want) {
 		t.Fatalf("length mismatch")
 	}
@@ -1660,7 +1657,7 @@ func TestGeminiBackendBuildArgs_OutputValidation(t *testing.T) {
 	target := "prompt-data"
 
 	args := backend.BuildArgs(cfg, target)
-	expected := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "-p"}
+	expected := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "-p"}
 
 	if len(args) != len(expected)+1 {
 		t.Fatalf("args length=%d, want %d", len(args), len(expected)+1)
@@ -2850,38 +2847,37 @@ func TestRunTopologicalSort_LargeGraph(t *testing.T) {
 }
 
 func TestParallelExecuteConcurrent(t *testing.T) {
+	t.Setenv("CODEAGENT_MAX_PARALLEL_WORKERS", "3")
 	orig := runCodexTaskFn
 	defer func() { runCodexTaskFn = orig }()
-
-	var maxParallel int64
-	var current int64
-
-	runCodexTaskFn = func(task TaskSpec, timeout int) TaskResult {
-		cur := atomic.AddInt64(&current, 1)
-		for {
-			prev := atomic.LoadInt64(&maxParallel)
-			if cur <= prev || atomic.CompareAndSwapInt64(&maxParallel, prev, cur) {
-				break
-			}
-		}
-		time.Sleep(150 * time.Millisecond)
-		atomic.AddInt64(&current, -1)
+	gate := make(chan struct{})
+	entered := make(chan string, 3)
+	runCodexTaskFn = func(task TaskSpec, _ int) TaskResult {
+		entered <- task.ID
+		<-gate
 		return TaskResult{TaskID: task.ID}
 	}
-
-	start := time.Now()
-	layers := [][]TaskSpec{{{ID: "a"}, {ID: "b"}, {ID: "c"}}}
-	results := executeConcurrent(layers, 10)
-	elapsed := time.Since(start)
-
-	if len(results) != 3 {
-		t.Fatalf("expected 3 results, got %d", len(results))
+	finished := make(chan []TaskResult, 1)
+	go func() { finished <- executeConcurrent([][]TaskSpec{{{ID: "a"}, {ID: "b"}, {ID: "c"}}}, 10) }()
+	ids := make(map[string]bool)
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+wait:
+	for len(ids) < 3 {
+		select {
+		case id := <-entered:
+			ids[id] = true
+		case <-timeout.C:
+			break wait
+		}
 	}
-	if elapsed >= 400*time.Millisecond {
-		t.Fatalf("expected concurrent execution, took %v", elapsed)
+	close(gate)
+	results := <-finished
+	for _, r := range results {
+		_ = os.Remove(r.LogPath)
 	}
-	if maxParallel < 2 {
-		t.Fatalf("expected parallelism >=2, got %d", maxParallel)
+	if !ids["a"] || !ids["b"] || !ids["c"] || len(results) != 3 {
+		t.Fatalf("expected three workers to overlap; entered %v, got %d results", ids, len(results))
 	}
 }
 
@@ -3133,7 +3129,7 @@ func TestVersionFlag(t *testing.T) {
 		}
 	})
 
-	want := "codeagent-wrapper version 5.17.0-ros2.2\n"
+	want := "codeagent-wrapper version 5.17.0-ros2.3\n"
 
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
@@ -3149,7 +3145,7 @@ func TestVersionShortFlag(t *testing.T) {
 		}
 	})
 
-	want := "codeagent-wrapper version 5.17.0-ros2.2\n"
+	want := "codeagent-wrapper version 5.17.0-ros2.3\n"
 
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
@@ -3165,7 +3161,7 @@ func TestVersionLegacyAlias(t *testing.T) {
 		}
 	})
 
-	want := "codex-wrapper version 5.17.0-ros2.2\n"
+	want := "codex-wrapper version 5.17.0-ros2.3\n"
 
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)

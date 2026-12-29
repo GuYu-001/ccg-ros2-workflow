@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -377,162 +376,7 @@ func executeConcurrent(layers [][]TaskSpec, timeout int) []TaskResult {
 }
 
 func executeConcurrentWithContext(parentCtx context.Context, layers [][]TaskSpec, timeout int, maxWorkers int) []TaskResult {
-	totalTasks := 0
-	for _, layer := range layers {
-		totalTasks += len(layer)
-	}
-
-	results := make([]TaskResult, 0, totalTasks)
-	failed := make(map[string]TaskResult, totalTasks)
-	resultsCh := make(chan TaskResult, totalTasks)
-
-	var startPrintMu sync.Mutex
-	bannerPrinted := false
-
-	printTaskStart := func(taskID, logPath string, shared bool) {
-		if logPath == "" {
-			return
-		}
-		startPrintMu.Lock()
-		if !bannerPrinted {
-			fmt.Fprintln(os.Stderr, "=== Starting Parallel Execution ===")
-			bannerPrinted = true
-		}
-		label := "Log"
-		if shared {
-			label = "Log (shared)"
-		}
-		fmt.Fprintf(os.Stderr, "Task %s: %s: %s\n", taskID, label, logPath)
-		startPrintMu.Unlock()
-	}
-
-	ctx := parentCtx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	workerLimit := maxWorkers
-	if workerLimit < 0 {
-		workerLimit = 0
-	}
-
-	var sem chan struct{}
-	if workerLimit > 0 {
-		sem = make(chan struct{}, workerLimit)
-	}
-
-	logConcurrencyPlanning(workerLimit, totalTasks)
-
-	acquireSlot := func() bool {
-		if sem == nil {
-			return true
-		}
-		select {
-		case sem <- struct{}{}:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
-
-	releaseSlot := func() {
-		if sem == nil {
-			return
-		}
-		select {
-		case <-sem:
-		default:
-		}
-	}
-
-	var activeWorkers int64
-
-	for _, layer := range layers {
-		var wg sync.WaitGroup
-		executed := 0
-
-		for _, task := range layer {
-			if skip, reason := shouldSkipTask(task, failed); skip {
-				res := TaskResult{TaskID: task.ID, ExitCode: 1, Error: reason}
-				results = append(results, res)
-				failed[task.ID] = res
-				continue
-			}
-
-			if ctx.Err() != nil {
-				res := cancelledTaskResult(task.ID, ctx)
-				results = append(results, res)
-				failed[task.ID] = res
-				continue
-			}
-
-			executed++
-			wg.Add(1)
-			go func(ts TaskSpec) {
-				defer wg.Done()
-				var taskLogPath string
-				handle := taskLoggerHandle{}
-				defer func() {
-					if r := recover(); r != nil {
-						resultsCh <- TaskResult{TaskID: ts.ID, ExitCode: 1, Error: fmt.Sprintf("panic: %v", r), LogPath: taskLogPath, sharedLog: handle.shared}
-					}
-				}()
-
-				if !acquireSlot() {
-					resultsCh <- cancelledTaskResult(ts.ID, ctx)
-					return
-				}
-				defer releaseSlot()
-
-				current := atomic.AddInt64(&activeWorkers, 1)
-				logConcurrencyState("start", ts.ID, int(current), workerLimit)
-				defer func() {
-					after := atomic.AddInt64(&activeWorkers, -1)
-					logConcurrencyState("done", ts.ID, int(after), workerLimit)
-				}()
-
-				handle = newTaskLoggerHandle(ts.ID)
-				taskLogPath = handle.path
-				if handle.closeFn != nil {
-					defer handle.closeFn()
-				}
-
-				taskCtx := ctx
-				if handle.logger != nil {
-					taskCtx = withTaskLogger(ctx, handle.logger)
-				}
-				ts.Context = taskCtx
-
-				printTaskStart(ts.ID, taskLogPath, handle.shared)
-
-				res := runCodexTaskFn(ts, timeout)
-				if taskLogPath != "" {
-					if res.LogPath == "" || (handle.shared && handle.logger != nil && res.LogPath == handle.logger.Path()) {
-						res.LogPath = taskLogPath
-					}
-				}
-				// 只有当最终的 LogPath 确实是共享 logger 的路径时才标记为 shared
-				if handle.shared && handle.logger != nil && res.LogPath == handle.logger.Path() {
-					res.sharedLog = true
-				}
-				resultsCh <- res
-			}(task)
-		}
-
-		wg.Wait()
-
-		for i := 0; i < executed; i++ {
-			res := <-resultsCh
-			results = append(results, res)
-			if res.ExitCode != 0 || res.Error != "" {
-				failed[res.TaskID] = res
-			}
-		}
-	}
-
-	return results
+	return scheduleTasks(parentCtx, layers, timeout, maxWorkers, false, nil)
 }
 
 func cancelledTaskResult(taskID string, ctx context.Context) TaskResult {
@@ -596,7 +440,7 @@ func generateFinalOutputWithMode(results []TaskResult, summaryOnly bool) string 
 	failed := 0
 	belowTarget := 0
 	for _, res := range results {
-		if res.ExitCode == 0 && res.Error == "" {
+		if !res.blocked() {
 			success++
 			target := res.CoverageTarget
 			if target <= 0 {
@@ -634,7 +478,7 @@ func generateFinalOutputWithMode(results []TaskResult, summaryOnly bool) string 
 				target = reportCoverageTarget
 			}
 
-			isSuccess := res.ExitCode == 0 && res.Error == ""
+			isSuccess := !res.blocked()
 			isBelowTarget := isSuccess && coverage != "" && target > 0 && res.CoverageNum < target
 
 			if isSuccess && !isBelowTarget {
@@ -645,13 +489,14 @@ func generateFinalOutputWithMode(results []TaskResult, summaryOnly bool) string 
 				}
 				sb.WriteString("\n")
 
+				appendEvidence(&sb, res)
 				if keyOutput != "" {
 					sb.WriteString(fmt.Sprintf("Did: %s\n", keyOutput))
 				}
 				if len(res.FilesChanged) > 0 {
 					sb.WriteString(fmt.Sprintf("Files: %s\n", filesChanged))
 				}
-				if res.TestsPassed > 0 {
+				if res.TestsPassed > 0 && res.Verification == "" {
 					sb.WriteString(fmt.Sprintf("Tests: %d passed\n", res.TestsPassed))
 				}
 				if logPath != "" {
@@ -662,13 +507,14 @@ func generateFinalOutputWithMode(results []TaskResult, summaryOnly bool) string 
 				// Below target: add Gap info
 				sb.WriteString(fmt.Sprintf("\n### %s %s %s (below %.0f%%)\n", taskID, warningSymbol, coverage, target))
 
+				appendEvidence(&sb, res)
 				if keyOutput != "" {
 					sb.WriteString(fmt.Sprintf("Did: %s\n", keyOutput))
 				}
 				if len(res.FilesChanged) > 0 {
 					sb.WriteString(fmt.Sprintf("Files: %s\n", filesChanged))
 				}
-				if res.TestsPassed > 0 {
+				if res.TestsPassed > 0 && res.Verification == "" {
 					sb.WriteString(fmt.Sprintf("Tests: %d passed\n", res.TestsPassed))
 				}
 				// Extract what's missing from coverage
@@ -684,6 +530,7 @@ func generateFinalOutputWithMode(results []TaskResult, summaryOnly bool) string 
 				// Failed task: show error detail
 				sb.WriteString(fmt.Sprintf("\n### %s %s FAILED\n", taskID, failedSymbol))
 				sb.WriteString(fmt.Sprintf("Exit code: %d\n", res.ExitCode))
+				appendEvidence(&sb, res)
 				if errText := sanitizeOutput(res.Error); errText != "" {
 					sb.WriteString(fmt.Sprintf("Error: %s\n", errText))
 				}
@@ -706,9 +553,12 @@ func generateFinalOutputWithMode(results []TaskResult, summaryOnly bool) string 
 			var needFix []string
 			var needCoverage []string
 			for _, res := range results {
-				if res.ExitCode != 0 || res.Error != "" {
+				if res.blocked() {
 					taskID := sanitizeOutput(res.TaskID)
 					reason := sanitizeOutput(res.Error)
+					if reason == "" && res.Verification != "" {
+						reason = "verification " + res.Verification
+					}
 					if reason == "" && res.ExitCode != 0 {
 						reason = fmt.Sprintf("exit code %d", res.ExitCode)
 					}
@@ -745,9 +595,12 @@ func generateFinalOutputWithMode(results []TaskResult, summaryOnly bool) string 
 				sb.WriteString(fmt.Sprintf("Status: FAILED (exit code %d)\nError: %s\n", res.ExitCode, sanitizeOutput(res.Error)))
 			} else if res.ExitCode != 0 {
 				sb.WriteString(fmt.Sprintf("Status: FAILED (exit code %d)\n", res.ExitCode))
+			} else if res.blocked() {
+				sb.WriteString("Status: BLOCKED (worker completed)\n")
 			} else {
 				sb.WriteString("Status: SUCCESS\n")
 			}
+			appendEvidence(&sb, res)
 			if res.Coverage != "" {
 				sb.WriteString(fmt.Sprintf("Coverage: %s\n", sanitizeOutput(res.Coverage)))
 			}
@@ -792,10 +645,8 @@ func buildCodexArgs(cfg *Config, targetArg string) []string {
 
 	args := []string{"e"}
 
-	// Default: auto-approve all operations (consistent with Gemini's -y behavior)
-	// Users can disable this by setting CODEX_REQUIRE_APPROVAL=true
-	if !envFlagEnabled("CODEX_REQUIRE_APPROVAL") {
-		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
+	if cfg.Access == "read-only" || cfg.Access == "workspace-write" {
+		args = append(args, "--sandbox", cfg.Access)
 	}
 
 	// Skip git repo check by default, but allow users to disable it if it causes API auth issues
@@ -859,6 +710,7 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 
 	cfg := &Config{
 		Mode:          taskSpec.Mode,
+		Access:        taskSpec.Access,
 		Task:          taskSpec.Task,
 		SessionID:     taskSpec.SessionID,
 		WorkDir:       taskSpec.WorkDir,
@@ -1038,6 +890,7 @@ func runCodexTaskWithContext(parentCtx context.Context, taskSpec TaskSpec, backe
 	// Hide Claude Code's MCP/skill config from backends that auto-discover it —
 	// the single biggest latency win (~25s/call). See fasthome.go.
 	env = applyFastHome(env, cfg.Backend, cfg.WithMCP)
+	env["CCG_DELEGATED"] = "1"
 	cmd.SetEnv(env) // SetEnv 会自动合并 os.Environ() (executor.go:122-161)
 
 	// Set working directory for backends that don't support -C flag.

@@ -31,6 +31,13 @@ node scripts/quality_checker.js <扫描路径> -v      # 详细模式
 node scripts/quality_checker.js <扫描路径> --json  # JSON 输出
 ```
 
+JSON 报告默认使用第 2 版。`checked_files` 列出实际检查的文件。`files_considered` 统计未排除的普通文件，`files_scanned` 只统计读取成功的适用文件，C/C++ 包括 `.h`、`.hpp`、`.cc` 和 `.cxx`。对照 `skipped_by_extension` 与 `skipped_symlinks` 说明范围。YAML 另按项目配置规则检查节点、参数、类型和范围。
+
+- `passed` 只表示已扫描范围全部覆盖且没有致命问题。
+- `not_applicable` 和 `partial` 分别表示没有适用文件和部分覆盖，`passed` 字段为 `null`。旧调用方可用 `--report-version=1` 返回布尔值，未完整覆盖时为 `false`。
+- 默认只在检查失败或读取错误时分别退出 1 或 2。对要求全部覆盖的目标增加 `--require-coverage`，缺少覆盖时退出 3。不要把进程正常结束当作必检项已经通过。
+
+
 ## 检测指标
 
 ### 复杂度指标

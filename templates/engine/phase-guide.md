@@ -224,6 +224,14 @@ SubAgent-context Hook 自动按角色过滤：无 `roles` 字段 = 注入所有�
 4. 记录命令、目标包、退出码、测试通过/失败/未运行与日志路径（任务存在时写入 `validation.md`）。失败须修复后重跑；缺 ROS/SDK/依赖或必需硬件时标 **blocked / not run**，说明复现命令与补验条件，不用语法检查冒充构建通过，不宣称“验证全绿”。
 5. 修改 actuator/motor、电机/执行器、急停/安全联锁、实时循环、CAN/串口写或参数安全上限时，必须独立安全审查：失联/过期命令进入安全态、watchdog、速度/力矩/关节限位及停止路径。普通 can 不是总线信号；按代码/硬件语义判断。
 
+### 跨任务交接与验证
+
+- 在 `task.json` 记录当前 `runId`、责任人、所需包与接口消费者。用 `ccg-ros2-workflow status --tasks --run-id <id> --json` 查实际后端、派发、工作树与结果。确认新旧工作树、输入和执行者，旧进程状态未知时不自动重派。工作树不同先交付确认的提交或补丁，再在集成目录复测。
+- `dependencies: C` 表示 C 正常完成且没有已知验证失败。`after: D` 允许在 D 进程成功但报告未通过时取证或修复。`requires_verified: D` 必须等 D 的结构化报告有效。若命令本身返回错误，先停下并保留原因，另行安排诊断。
+- 由获准的验证者实际运行检查。在 D 的元数据中写 `inputs: src/view.cpp,config/params.yaml`、`verification: reports/D-01.xml` 和本项目要求的 `min_tests: 2`。输入须逐一列出被测源码、配置与消费者相关文件。JSON 测试报告采用 `{"status":"passed","passed":2,"failed":0}`，额外字段只接受 `errors`、`skipped`、`total` 的整数计数。也可直接使用含 testcase 的 JUnit XML。不得编造报告或沿用旧文件名。
+- 独立的源码质量检查用 `verification_kind: quality`，保存 `verify-quality --json --require-coverage` 的 v2 报告，逐项核对 `checked_files`。YAML、缺失、跳过或未覆盖项须按项目规则补验，不能用源码质量报告替代测试。报告写在扫描目录之外。
+- 在 `validation.md` 记录实际命令、输入摘要、退出码、报告位置、通过/失败数、未运行原因和合并版本。缺证据、零用例、失败或变更后过期都不能放行集成。批次成功不表示真机获准。
+
 ## 12. ROS2 硬件部署协议（唯一清单）
 
 full-collaborate / guided-develop 的 **Phase 7: 硬件部署**、legacy workflow 阶段 7，以及其余实现策略末验证中的部署子流程都引用本节；不要在调用方复制另一份检查清单。
@@ -234,6 +242,10 @@ full-collaborate / guided-develop 的 **Phase 7: 硬件部署**、legacy workflo
 - 非 ROS2 目标：`deployment.status = "skipped"`，原因 `not_ros2`；用户明确选择跳过部署：记录 `skipped` 及原因。**这两种情况直接进入正常归档，不等待硬件、不把 task.status 写成 skipped。**
 - ROS2 目标默认只准备方案/脚本与安全仿真，不自动上电。真机激活、电机动作、CAN/串口写、安装软件、改 udev/组权限或安全上限均为 **HARD STOP：用户明确授权**；计划审批不等于这些操作的授权。
 - 需要真机但设备/授权不可用时记录 `deployment.status = "blocked"`，列出未执行项；用户可保留任务待补验，或明确接受未验证范围后归档，但不得把 blocked 改成 completed 冒充验收。
+
+在 `deployment.md` 单独记授权人、明确答复、目标、允许的操作范围、受审版本、有效期和独立审查。未答复、拒绝、撤回、超时、换目标、动作或输入版本改变时均停止对应操作并记为 `blocked`。任务文件、交接消息、计划批准和软件报告均不能自行授予设备权限。任何实际操作之前还要核对当前会话中的用户授权和宿主限制。
+
+启用 `CCG_GUARDS=ros2` 时，可同步记录 `task.json` 的 `deployment.hardwareRequest`，字段为 `target`、`action`、`inputRevision` 和 `commandSha256`。答复记录 `deployment.hardwareAuthorization` 必须包含相同范围、`decision`、`by` 和带时区的 `expiresAt`。拒绝、撤回和超时不可丢弃。仅对识别出的直接命令生效，即使标记 approved 也必须让宿主重新确认。
 
 ### 部署清单
 

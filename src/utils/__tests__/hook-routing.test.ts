@@ -252,3 +252,27 @@ describe('model-action intent', () => {
     }
   })
 })
+
+describe('ROS2 domain skills', () => {
+  async function rosSkills(dir: string) {
+    for (const domain of ['control', 'navigation', 'manipulation', 'upper-app', 'perception', 'hardware']) {
+      const directory = join(dir, 'skills/ccg/domains', `ros2-${domain}`)
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, 'SKILL.md'), `reference-${domain}`)
+    }
+  }
+  it.each([
+    ['检查 Nav2 的雷达点云和 /scan 话题', ['navigation', 'perception']],
+    ['SocketCAN can0 串口', ['hardware']],
+    ['ros2_control controller_manager', ['control']],
+    ['检查机械臂 MoveIt 规划', ['manipulation']],
+    ['RViz 可视化配置', ['upper-app']],
+  ] as const)('routes %s', async (prompt, domains) => {
+    const result = await runHook({}, prompt, rosSkills)
+    for (const domain of domains) expect(result.context).toContain(`reference-${domain}`)
+  })
+  it('ignores English can and leaves native skill loading to the host', async () => {
+    expect((await runHook({}, 'can this work?', rosSkills)).output).toBe('')
+    expect((await runHook({ skillsProfile: ['ros2-navigation'] }, '检查 Nav2 和 SocketCAN', rosSkills)).output).toBe('')
+  })
+})

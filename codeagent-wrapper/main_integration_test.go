@@ -477,7 +477,7 @@ ok-d`
 	}
 
 	lines := strings.Split(strings.TrimSpace(stderrOut), "\n")
-	var bannerSeen bool
+	var bannerSeen, warningSeen bool
 	var taskLines []string
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
@@ -491,9 +491,19 @@ ok-d`
 			bannerSeen = true
 			continue
 		}
+		if strings.HasPrefix(line, "WARNING: batch includes tasks") && strings.Contains(line, "--guard-writes") {
+			if warningSeen {
+				t.Fatal("duplicate access warning")
+			}
+			warningSeen = true
+			continue
+		}
 		taskLines = append(taskLines, line)
 	}
 
+	if !warningSeen {
+		t.Fatal("unscoped batch missing access warning")
+	}
 	if !bannerSeen {
 		t.Fatalf("expected startup banner in stderr, got:\n%s", stderrOut)
 	}

@@ -7,15 +7,18 @@
 'use strict';
 
 async function main() {
-  const { findProjectRoot, getActiveTask, outputHook, trackTurn, detectLoop, readHookInput } = require('./task-utils.js');
+  const { findProjectRoot, taskSelection, selectionHint, outputHook, trackTurn, detectLoop, readHookInput } = require('./task-utils.js');
 
   await readHookInput(false);
+  if (process.env.CCG_DELEGATED === '1') return;
   const cwd = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const root = findProjectRoot(cwd);
 
   if (!root) return;
 
-  const task = getActiveTask(root);
+  const selection = taskSelection(root);
+  const task = selection.task;
+  if (selection.reason === 'choose') outputHook('UserPromptSubmit', selectionHint(selection));
 
   if (!task) return;
 

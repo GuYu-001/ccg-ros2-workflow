@@ -1,6 +1,6 @@
 {
   "name": "ccg-ros2-workflow",
-  "version": "3.8.0-ros2.2",
+  "version": "3.8.0-ros2.3",
   "description": "ROS2 Multi-Model Collaborative Development Workflow - Codex (Low-level Control) + Antigravity (Upper-layer Application) + Claude (Orchestration)",
   "type": "module",
   "packageManager": "npm@10.9.2",
@@ -63,6 +63,7 @@
     "templates/prompts/kimi/",
     "templates/prompts/opencode/",
     "templates/output-styles/",
+    "templates/skills/package.json",
     "templates/skills/SKILL.md",
     "templates/skills/run_skill.js",
     "templates/skills/orchestration/",

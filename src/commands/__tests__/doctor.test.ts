@@ -112,6 +112,15 @@ describe('CCG doctor inventory', () => {
     expect(JSON.stringify(checks)).not.toContain('private-value')
     expect(await fs.readFile(join(root, 'commands/ccg/hi.md'), 'utf8')).toBe('user-edited')
   })
+  it('never trusts a matching version alone to report an effective permission policy', async () => {
+    await claudeInstall()
+    await config('codex', 'codex', ['codex'])
+    await fs.outputFile(join(home, '.claude/bin/codeagent-wrapper'), 'fixture')
+    exec.mockImplementation((_file, args) => args[0] === '--access-policy' ? 'token=private' : `codeagent-wrapper version ${EXPECTED_BINARY_VERSION}`)
+    const { checks } = await collectDoctorReport(deps())
+    expect(checks.find(c => c.id === 'binary.wrapper')).toMatchObject({ status: 'warn', detail: expect.stringContaining('policy unknown') })
+    expect(JSON.stringify(checks)).not.toContain('token=private')
+  })
   it.each(['claude', 'codex'])('compares the wrapper against this package without failing %s mode for a mismatch', async (mode) => {
     if (mode === 'codex') await codexInstall()
     else {
@@ -120,12 +129,19 @@ describe('CCG doctor inventory', () => {
       await fs.outputFile(join(home, '.claude/bin/codeagent-wrapper'), 'fixture')
     }
     for (const version of ['0.1.0', EXPECTED_BINARY_VERSION]) {
-      exec.mockReturnValue(`codeagent-wrapper version ${version}`)
+      exec.mockImplementation((_file, args) => args[0] === '--access-policy'
+        ? JSON.stringify({ version, default: 'host', backends: { codex: ['host', 'read-only', 'workspace-write'], antigravity: ['host', 'plan'], claude: ['host', 'read-only'] } })
+        : `codeagent-wrapper version ${version}`)
       const { checks, failureCount } = await collectDoctorReport(deps())
       const binary = checks.find(c => c.id === 'binary.wrapper')!
       expect(binary.detail).toContain(version)
       expect(binary.detail).toContain(EXPECTED_BINARY_VERSION)
       expect(binary.status).toBe(version === EXPECTED_BINARY_VERSION ? 'pass' : 'warn')
+      expect(binary.detail).toContain(binary.status === 'pass' ? 'read-only' : 'policy unknown')
+      if (binary.status === 'pass') {
+        expect(binary.detail).toContain('host')
+        expect(binary).toMatchObject({ access: { source: 'wrapper', default: 'host', backends: { codex: ['host', 'read-only', 'workspace-write'] } } })
+      }
       if (binary.status === 'warn') expect(binary.remediation).toContain('ccg-ros2-workflow update')
       expect(failureCount).toBe(0)
     }

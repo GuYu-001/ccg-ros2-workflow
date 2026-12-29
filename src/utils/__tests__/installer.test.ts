@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock('node:child_process', async (original) => {
   const actual = await original<typeof import('node:child_process')>()
   return { ...actual, execFile: vi.fn((file, args, _options, cb) => {
-    if (file !== 'curl' || args.at(-1) !== 'https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset-5.17.0-ros2.2/SHA256SUMS')
+    if (file !== 'curl' || args.at(-1) !== 'https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset-5.17.0-ros2.3/SHA256SUMS')
       throw new Error('Unexpected checksum URL')
     const asset = basename(fixture.downloads.at(-1)!.url)
     const digest = fixture.badChecksum ? '0'.repeat(64) : createHash('sha256').update(readFileSync(fixture.asset)).digest('hex')
@@ -39,13 +39,13 @@ vi.mock('node:child_process', async (original) => {
     }
     if (basename(file).startsWith('.ccg-') && args[0] === '--version') fixture.stagedProbes++
     if ((fixture.simulatedPlatform || fixture.versionOverride) && args[0] === '--version') {
-      return `codeagent-wrapper version ${fixture.versionOverride || '5.17.0-ros2.2'}\n`
+      return `codeagent-wrapper version ${fixture.versionOverride || '5.17.0-ros2.3'}\n`
     }
     const output = actual.execFileSync(file, args, options)
     // Windows uses a runnable Node PE fixture. Verify execution for real, then
     // normalize its identity; this checks installation, not the real Go binary.
     return process.platform === 'win32' && file.endsWith('.exe') && args[0] === '--version'
-      ? 'codeagent-wrapper version 5.17.0-ros2.2\n' : output
+      ? 'codeagent-wrapper version 5.17.0-ros2.3\n' : output
   }) }
 })
 let assetDirectory: string
@@ -53,7 +53,7 @@ beforeAll(async () => {
   assetDirectory = await fs.mkdtemp(join(tmpdir(), 'ccg-binary-fixture-'))
   fixture.asset = join(assetDirectory, 'wrapper-asset')
   if (process.platform === 'win32') await fs.copy(process.execPath, fixture.asset)
-  else await fs.writeFile(fixture.asset, '#!/usr/bin/env node\nconsole.log("codeagent-wrapper version 5.17.0-ros2.2")\n', { mode: 0o600 })
+  else await fs.writeFile(fixture.asset, '#!/usr/bin/env node\nconsole.log("codeagent-wrapper version 5.17.0-ros2.3")\n', { mode: 0o600 })
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('Installer tests must not use live HTTP'))))
 })
 afterAll(async () => { vi.unstubAllGlobals(); await fs.remove(assetDirectory) })
@@ -430,7 +430,7 @@ describe('installWorkflows — binary installation', () => {
     expect(dirname(fixture.downloads.at(-1)!.destination)).toBe(dirname(installed))
     expect(fixture.downloads.at(-1)?.destination).not.toBe(installed)
     expect(await fs.readdir(result.binPath!)).toEqual([binaryName])
-    expect(fixture.downloads.at(-1)?.url).toMatch(/^https:\/\/github\.com\/GuYu-001\/ccg-ros2-workflow\/releases\/download\/preset-5\.17\.0-ros2\.2\/codeagent-wrapper-(darwin|linux|windows)-(amd64|arm64)(?:\.exe)?$/)
+    expect(fixture.downloads.at(-1)?.url).toMatch(/^https:\/\/github\.com\/GuYu-001\/ccg-ros2-workflow\/releases\/download\/preset-5\.17\.0-ros2\.3\/codeagent-wrapper-(darwin|linux|windows)-(amd64|arm64)(?:\.exe)?$/)
     if (process.platform !== 'win32') expect((await fs.stat(installed)).mode & 0o777).toBe(0o755)
     expect(await verifyBinaryVersion(tmpDir)).toBe(true)
   })
@@ -455,7 +455,7 @@ describe('installWorkflows — binary installation', () => {
       expect(result.binInstalled).toBe(true)
       expect(await fs.readFile(join(directory, 'bin', executable))).toEqual(await fs.readFile(fixture.asset))
       expect(fixture.downloads.slice(before)).toEqual([{
-        url: `https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset-5.17.0-ros2.2/${asset}`,
+        url: `https://github.com/GuYu-001/ccg-ros2-workflow/releases/download/preset-5.17.0-ros2.3/${asset}`,
         destination: expect.any(String),
       }])
       const destination = fixture.downloads.at(-1)!.destination
@@ -486,10 +486,10 @@ describe('installWorkflows — binary installation', () => {
       const urls = fixture.downloads.slice(before).map(download => download.url)
       expect(urls).toHaveLength(2)
       for (const url of [...urls, ...vi.mocked(fetch).mock.calls.map(call => String(call[0]))]) {
-        expect(url).toMatch(/^https:\/\/github\.com\/GuYu-001\/ccg-ros2-workflow\/releases\/download\/preset-5\.17\.0-ros2\.2\//)
+        expect(url).toMatch(/^https:\/\/github\.com\/GuYu-001\/ccg-ros2-workflow\/releases\/download\/preset-5\.17\.0-ros2\.3\//)
       }
       expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
-      expect(result.errors.join('\n')).toContain('https://github.com/GuYu-001/ccg-ros2-workflow/releases/tag/preset-5.17.0-ros2.2')
+      expect(result.errors.join('\n')).toContain('https://github.com/GuYu-001/ccg-ros2-workflow/releases/tag/preset-5.17.0-ros2.3')
       expect(await fs.readFile(join(bin, name), 'utf8')).toBe(old)
       expect(await fs.readdir(bin)).toEqual([name])
     }

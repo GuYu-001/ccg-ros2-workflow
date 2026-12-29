@@ -162,7 +162,7 @@ TaskOutput({ task_id: "<id>", block: true, timeout: 600000 })
 1. **Claude 自己写** — 精细控制，逐步实施
 2. **外部模型写**（{{BACKEND_PRIMARY}}）— 更快、省 Claude 额度，Claude 监控审查
 
-请回复 1 或 2（或直接点名模型，如"用codex"/"用grok"/"用kimi" — 点名时用该模型替换默认 backend）。
+请回复 1 或 2（或直接点名模型，如"用codex"/"用grok"/"用kimi" — 点名后先核对模型权限与隔离条件）。
 ---
 
 **在用户回复之前，你不可以执行任何文件写入操作。** 违反 = 流程失控。
@@ -185,18 +185,22 @@ TaskOutput({ task_id: "<id>", block: true, timeout: 600000 })
 
 #### 模式 B: 外部模型实施（用户选 [2]）
 
-Claude 作为编排者，调用外部模型写代码。默认用 `{{BACKEND_PRIMARY}}`；用户点名了其他模型（codex / grok / kimi / antigravity）则将下方调用中的 `--backend` 和 ROLE_FILE 路径替换为该模型。
+Claude 负责划分写入范围。先核对 `{{BACKEND_PRIMARY}}` 能否执行本批任务。
 
 **Step 1**: 从 plan.md 按文件归属拆分子任务：
 - **Layer 1** — 无依赖的任务（底层模块：model/util/store）
 - **Layer 2** — 依赖 Layer 1 的任务（上层：route/middleware/component）
 - 每个子任务标注：文件范围、实施步骤、验证命令
 
+**派发前**先在仓库根核对 `git status` 和获准写入的文件。把下面占位符替换成实际值。任务 ID 和本批 `run-id` 用 1–64 位字母、数字、下划线或短横线，首位为字母或数字。`writes:` 是相对仓库根的文件或目录，逗号分隔，不接受通配符。只列实际的直接依赖。共享仿真或构建目录用相同的 `resources:` 标识。
+
+严格模式只接受声明范围的新 Codex 写入会话，以及 Codex / Claude 的只读任务。其他后端只能在能力已核对的独立环境按获准流程处理。范围不明、隔离失败或审查权限不符时停止，禁止删掉保护开关重试。共用工作树的写入串行执行。独立方案可用 `worktree: isolated`，由主控核对差异并在合并后的工作树重新验证。工作树不提供设备或操作系统权限隔离。
+
 **Step 2**: 生成并行任务配置，调用 codeagent-wrapper `--parallel` 模式：
 
 ```
 Bash({
-  command: "~/.claude/bin/codeagent-wrapper {{LITE_MODE_FLAG}}--progress --parallel --backend {{BACKEND_PRIMARY}} {{MODEL_FLAGS}}<<'PARALLEL_EOF'\n---TASK---\nid: layer1-{name1}\nworkdir: .\n---CONTENT---\nROLE_FILE: ~/.claude/.ccg/prompts/{{BACKEND_PRIMARY}}/builder.md\n<TASK>\n## 文件范围（⛔ 只改这些文件）\n{file1, file2}\n\n## 实施步骤\n{steps from plan.md}\n</TASK>\n---TASK---\nid: layer1-{name2}\nworkdir: .\n---CONTENT---\nROLE_FILE: ~/.claude/.ccg/prompts/{{BACKEND_PRIMARY}}/builder.md\n<TASK>\n## 文件范围\n{file3, file4}\n\n## 实施步骤\n{steps}\n</TASK>\n---TASK---\nid: layer2-{name3}\nworkdir: .\ndependencies: layer1-{name1},layer1-{name2}\n---CONTENT---\nROLE_FILE: ~/.claude/.ccg/prompts/{{BACKEND_PRIMARY}}/builder.md\n<TASK>\n## 文件范围\n{file5}\n\n## 实施步骤\n{steps}\n</TASK>\nPARALLEL_EOF",
+  command: "~/.claude/bin/codeagent-wrapper {{LITE_MODE_FLAG}}--progress --parallel --backend {{BACKEND_PRIMARY}} --guard-writes --schedule=ready --run-id={run-id} {{MODEL_FLAGS}}<<'PARALLEL_EOF'\n---TASK---\nid: layer1-{name1}\nworkdir: .\nwrites: {file1},{file2}\n---CONTENT---\nROLE_FILE: ~/.claude/.ccg/prompts/{{BACKEND_PRIMARY}}/builder.md\n<TASK>\n## 文件范围（⛔ 只改这些文件）\n{file1, file2}\n\n## 实施步骤\n{steps from plan.md}\n</TASK>\n---TASK---\nid: layer1-{name2}\nworkdir: .\nwrites: {file3},{file4}\n---CONTENT---\nROLE_FILE: ~/.claude/.ccg/prompts/{{BACKEND_PRIMARY}}/builder.md\n<TASK>\n## 文件范围\n{file3, file4}\n\n## 实施步骤\n{steps}\n</TASK>\n---TASK---\nid: layer2-{name3}\nworkdir: .\nwrites: {file5}\ndependencies: layer1-{name1},layer1-{name2}\n---CONTENT---\nROLE_FILE: ~/.claude/.ccg/prompts/{{BACKEND_PRIMARY}}/builder.md\n<TASK>\n## 文件范围\n{file5}\n\n## 实施步骤\n{steps}\n</TASK>\nPARALLEL_EOF",
   run_in_background: true,
   timeout: 3600000,
   description: "Parallel Builder: {task count} 个子任务"
@@ -207,17 +211,19 @@ Bash({
 - 发送编排指令让 Codex 读 AGENTS.md 的 §5 "Parallel Spawn" 模式
 - Codex 自行 spawn ccg-implement 子代理并行写
 
-**Step 3**: 等待完成，读取汇总报告
+**Step 3** 用 `ccg-ros2-workflow status --tasks --run-id <id>` 核对当前派发和阻塞原因，按 `phase-guide.md` 第 11 节检查结构化报告。失联时不自动重派。确认前一轮结束且没有遗留写入后才可递增 `--attempt=N`，为报告选择新文件名。读取汇总报告
 
 **Step 4**: Claude 审查 `git diff`，确认变更在 plan 范围内
 - 小问题 Claude 直接修复
 - 大问题再调外部模型或切换模式 A
 
-**降级**：外部模型失败/超时 → 切换到模式 A
+**异常处理** 确认旧执行者已停止并保存差异后，才可切换到模式 A。
 
 **Task 更新**：`currentPhase → "5-implement"`, `nextAction → "按计划执行实施"`
 
 ### Phase 6: 迭代审查 [Ralph Loop]
+
+每轮在 `.ccg/tasks/{task-name}/review-{attemptId}.md` 新建审查摘要。文件已存在时先查派发记录，禁止覆盖。`review.md` 只追加轮次索引。按实际角色分别记录后端、模型、输入版本、接口与证据、风险、耗时、发现和未解决项。单方失败写明缺口，同一后端两种视角不能计成两个独立后端。`review_inputs:` 列出被审文件和相关配置，`risk:` 写实际风险。重复输入仅供统计，高风险、规则或输入变更、审查缺席、用户要求独立复核时必须重新审查。
 
 **Task 更新**：`currentPhase → "6-verify"`, `nextAction → "软件验证与独立审查"`
 
@@ -277,10 +283,12 @@ Bash({
 
 **Task 更新**：`status → "archived"`
 
-**归档任务**：
+**归档当前任务**
+
+核对终态和任务目录。归档只移动当前任务到 `.ccg/tasks/archive/YYYY-MM/`，清除对应的工作树选择。已获本地提交授权时在同一条命令后加 `--commit`，仅提交本任务。遇到同名归档、目录异常或提交失败时保留现场，核对路径与暂存区。
+
 ```bash
-mkdir -p .ccg/tasks/archive/$(date +%Y-%m) && mv .ccg/tasks/{task-name} .ccg/tasks/archive/$(date +%Y-%m)/
-git add .ccg/tasks/ && git commit -m "chore: archive ccg task"
+ccg-ros2-workflow task "{task-name}" --archive
 ```
 
 ---

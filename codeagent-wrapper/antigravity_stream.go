@@ -111,7 +111,7 @@ func parseAntigravityStream(r io.Reader, h agyStreamHandlers) (message, conversa
 					denied = append(denied, d.Action)
 				}
 				failure = "permission denied in headless mode: " + strings.Join(denied, ", ") +
-					" (re-run with --skip-permissions, or allow it in a CODEAGENT_AGY_SETTINGS file)"
+					" (check the requested action and CODEAGENT_AGY_SETTINGS with the operator)"
 			}
 		}
 	}

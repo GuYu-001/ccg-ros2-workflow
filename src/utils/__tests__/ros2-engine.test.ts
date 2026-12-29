@@ -93,3 +93,25 @@ describe('ROS2 go engine templates', () => {
     })).not.toContain('Task: skipped')
   })
 })
+
+describe('collaboration policies shipped to both hosts', () => {
+  it.each(['full-collaborate', 'guided-develop'])('connects %s to guarded execution and retained reviews', (strategy) => {
+    const content = read(`engine/strategies/${strategy}.md`)
+    const command = content.split('\n').find(l => l.includes('--parallel --backend'))!
+    for (const option of ['--guard-writes', '--schedule=ready', '--run-id=']) expect(command).toContain(option)
+    expect(command.match(/\\nwrites: /g)).toHaveLength(3)
+    expect(content).toContain('review-{attemptId}.md')
+    expect(content).not.toContain('每轮覆盖')
+    expect(content).toContain('status --tasks')
+  })
+  it('keeps device authorization separate from evidence and plan approval', () => {
+    for (const text of [read('engine/phase-guide.md'), read('codex/AGENTS.md')]) {
+      for (const word of ['requires_verified', 'after:', 'verification:', 'inputs:', '撤回', '授权人', '未答复', '不自动重派']) {
+        expect(text).toContain(word)
+      }
+    }
+    expect(read('commands/worktree.md')).not.toMatch(/自动复制|已复制 \.env/)
+    expect(read('commands/go.md')).toContain('doctor --workspace')
+    expect(read('engine/model-router.md')).toContain('--access=read-only')
+  })
+})

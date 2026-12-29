@@ -19,14 +19,23 @@
 
 ## 安装与升级
 
-`3.8.0-ros2.1` 已于 2026-12-27 [发布到 npm](https://www.npmjs.com/package/ccg-ros2-workflow/v/3.8.0-ros2.1)。本分支的修复始于 `3.8.0-ros2.2`。先用 `npm view ccg-ros2-workflow dist-tags.latest` 核对版本。若仍为 `3.8.0-ros2.1`，请按[升级指南](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/upgrade-3.8-ros2.md)在临时目录验证源码。确认新版本可用后运行下列命令。
+本分支是 `3.8.0-ros2.3` 开发候选。先用 `npm view ccg-ros2-workflow dist-tags.latest` 确认已发布版本。`3.8.0-ros2.2` 的安装方式见[升级指南](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/upgrade-3.8-ros2.md)。以下命令安装 npm 当前的 latest。
 
 ```bash
 npx ccg-ros2-workflow@latest update
 npx ccg-ros2-workflow@latest doctor --json
 ```
 
-新版安装器从本仓库的 `preset-5.17.0-ros2.2` 下载包装器，依次检查 `SHA256SUMS` 和版本。检查失败时保留原包装器。旧版 npm 客户端继续使用 `preset`。
+候选版安装器要求独立的 `preset-5.17.0-ros2.3`，依次检查 `SHA256SUMS` 和包装器版本。该发布件尚未就绪或校验失败时保留原二进制。旧客户端继续使用各自的固定版本。
+
+### 本地协作诊断
+
+在目标仓库运行 `ccg-ros2-workflow doctor --workspace .` 查看 ROS2 候选包、接口和消费者。`ccg-ros2-workflow task` 列出当前分支任务，追加目录名可选定任务。`ccg-ros2-workflow status --tasks --json` 读取本工作树的派发记录。这些命令不启动模型或设备。
+
+包装器新增 `--parallel --schedule=ready --run-id=<id>`。集成前用 `requires_verified` 检查新生成的 JSON 或 JUnit 报告和输入摘要。详见[协作指南](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/collaboration.md)。
+
+### 安装注意事项
+
 
 - 已移除会改写会话的 `/ccg:hi`。迁移只清理能确认归属且未修改的旧技能文件，不读取或改写会话记录。切换原生模式时，`--skills none` 清空受管入口，`doctor` 会列出保留的旧文件。
 - 安装和 API 配置默认不新增 Bash 权限。仅在需要自动批准该包装器的所有参数时使用 `init --allow-wrapper`。卸载只撤回本工具新增且尚未修改的规则。
@@ -241,7 +250,7 @@ npx ccg-ros2-workflow init --skip-prompt
 
 默认 ROS2 上层应用后端 Antigravity 需要 `agy` 支持 `--output-format stream-json`。选择 Antigravity 时，安装器会检查 `agy --help`，无法确认支持时会给出提示。若缺少该选项，请运行 `agy update`，然后用 `npx ccg-ros2-workflow doctor` 复查。
 
-wrapper 5.17.0-ros2.2 不会把 `--skip-permissions` 或 `CODEAGENT_SKIP_PERMISSIONS` 传给 agy。要配置 Antigravity 的权限，请用 `CODEAGENT_AGY_SETTINGS` 指向 agy 的设置文件，并确认 `agy --help` 列出了 `--settings`。
+从包装器 `5.17.0-ros2.3` 起，各后端均不再由包装器自动跳过审批。旧 `--skip-permissions` 和 `CODEAGENT_SKIP_PERMISSIONS` 不再放宽权限。Codex 和 Claude 支持 `--access=read-only`。Antigravity 的 `--access=plan` 仅用于计划，不能保证只读。后端和宿主的实际权限仍需核对。
 
 **方式 B：原生插件（仅技能，零依赖，v3.5.1+）**
 
@@ -370,4 +379,4 @@ MIT
 
 ---
 
-v3.8.0-ros2.2 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/CONTRIBUTING.md)
+v3.8.0-ros2.3 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/CONTRIBUTING.md)

@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [3.8.0-ros2.2] - Unreleased
+## [3.8.0-ros2.3] - Unreleased
+
+- Preserve backend approval checks and add explicit access policies in wrapper `5.17.0-ros2.3`. Legacy permission bypass flags no longer grant access.
+- Keep task selection private to each worktree and archive only the named task. The optional local commit excludes staged changes from other tasks.
+- Add opt-in direct-dependency scheduling, declared write scopes, Git worktree isolation, input-bound JSON and JUnit verification, and local attempt journals.
+- Add `task`, `status --tasks` and `doctor --workspace`. Align both task selectors, recognize mixed ROS2 workspaces, and distinguish incomplete quality coverage.
+- Archive and publish the same npm candidate, report OIDC separately, and require a new preset version for runtime changes.
+
+## [3.8.0-ros2.2]
 
 - Remove the session-rewriting command and its files from the npm package, plugin and native caches. Migrate unchanged legacy entries when switching skill modes and flag files that need review.
 - Make wrapper authorization opt-in with `init --allow-wrapper`. Track ownership and revoke unchanged grants on uninstall. Provide explicit cleanup for historical wildcard rules.

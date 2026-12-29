@@ -45,6 +45,10 @@ $ARGUMENTS
 4. **ROS2 上下文**：扫描目标目录及工作空间 `src/` 下的 `package.xml`；结合 `ament_cmake` / `ament_python`、`CMakeLists.txt` / `setup.py` 确认是否为 ROS2，不能仅凭有 `src/` 断言。识别 colcon workspace root、overlay、ROS 发行版；有 colcon 时用只读的 `colcon list` 建立包拓扑，没有则从 manifest 读取并注明未运行
 5. ROS2 项目继续读取相关 `*.launch.py` / `*.launch.xml` / `*.launch.yaml`、参数 YAML、`.msg/.srv/.action`，记录节点、Topic/Service/Action、QoS、LifecycleNode、executor/callback group、tf2 与 `/dev/tty*` / `can0` 硬件依赖。把包路径、launch 入口和依赖写入任务上下文，不读取生成的 build/install 目录代替源码
 
+本地有候选版 CLI 时，先用 `ccg-ros2-workflow doctor --workspace . --json` 核对包、接口、声明的消费者和领域提示。标记为 `truncated` 时补查遗漏目录。源码位置是静态线索，运行时 QoS、动态 remap 和在线连接待确认。不要执行不受信任的 launch 或 setup 脚本来补足报告。
+
+用 `ccg-ros2-workflow task --json` 检查本工作树的活动任务。多个候选时展示阶段和下一步，由用户用 `task <目录名>` 选定，禁用按目录名排序猜测。恢复时先查 `status --tasks`，未确认旧执行者停止前不自动重派。
+
 ### 1.2 任务类型分类
 
 根据 `$ARGUMENTS` 中的关键词和语义判断：
@@ -148,7 +152,7 @@ ROS2 域优先按实际包/节点和意图匹配，可同时命中多个域：
 mkdir -p .ccg/tasks/{task-name}
 ```
 
-**Step 3**: 获取当前 git 分支名：`git rev-parse --abbrev-ref HEAD`
+**Step 3**: 用 `git symbolic-ref --quiet --short HEAD` 获取当前分支。脱离分支时省略 `branch` 字段，创建后用 `ccg-ros2-workflow task <目录名>` 手动选择。
 
 **Step 4**: 写入 `.ccg/tasks/{task-name}/task.json`：
 

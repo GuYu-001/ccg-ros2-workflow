@@ -8,11 +8,12 @@
 async function main() {
   const fs = require('fs');
   const path = require('path');
-  const { outputHook, readHookInput } = require('./task-utils.js');
+  const { outputHook, readHookInput, matchRoute, ros2Domains } = require('./task-utils.js');
   const routing = JSON.parse("{{HOOK_CONFIG_JSON}}");
 
   // Read hook input (contains user's message)
   const inputData = await readHookInput();
+  if (process.env.CCG_DELEGATED === '1') return;
 
   // Extract user message from hook input
   let userMessage = '';
@@ -30,6 +31,7 @@ async function main() {
 
   // Keyword → skill file routing table
   const ROUTES = [
+    ...ros2Domains,
     { keywords: ['渗透', '红队', 'pentest', 'exploit', '提权', 'red team'], skill: 'domains/security/red-team.md', name: '红队渗透' },
     { keywords: ['蓝队', 'ioc', '取证', 'siem', 'edr', 'blue team', 'security incident'], skill: 'domains/security/blue-team.md', name: '蓝队防御' },
     { keywords: ['sqli', 'xss', 'ssrf', 'rce', 'owasp', 'web渗透', 'api安全'], skill: 'domains/security/pentest.md', name: 'Web渗透' },
@@ -52,13 +54,7 @@ async function main() {
   // so "rag" does not fire on "average"; keywords with CJK characters stay
   // substrings, because CJK text has no word boundaries. Unlike upstream, allow
   // spaces, hyphens and underscores between phrase words (e.g. REST-API).
-  const keywordMatches = kw => {
-    if (!/^[\x00-\x7f]+$/.test(kw)) return msgLower.includes(kw);
-    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const phrase = escaped.replaceAll(' ', '[\\s_-]+');
-    return new RegExp(`(^|[^a-z0-9])${phrase}(e?s)?([^a-z0-9]|$)`).test(msgLower);
-  };
-  const matched = ROUTES.filter(route => route.keywords.some(keywordMatches) || route.context?.test(msgLower));
+  const matched = ROUTES.filter(route => matchRoute(route, msgLower));
 
   // ── Model action triggers ──
   // Detect when user wants to use a specific model for a task
@@ -109,6 +105,7 @@ ${intentGuard}
 ${intentGuard}
 ${modelAction.action}：按实际配置执行 ${selected.length} 个独立后端：${selected.join(', ')}。
 
+先核实角色权限。审查、分析只允许 Codex 或 Claude 使用 read-only。缺少能力时保留缺口。Antigravity 仅能在另行确认的隔离环境显式选用建议性 --access=plan。不得删除角色标记或改成更宽权限来重试。
 1. 获取工作目录: WORKDIR=$(pwd)
 2. ${selected.length > 1 ? '并行调用以下后端 (run_in_background: true)' : '调用以下后端'}：
 

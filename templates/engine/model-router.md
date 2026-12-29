@@ -91,6 +91,12 @@ Read ~/.claude/.ccg/config.toml
 
 ## 3. 调用模板
 
+### 派发前核对权限
+
+分析、架构与审查角色默认要求 `--access=read-only`，由 Codex 沙箱或 Claude 的 Read/Glob/Grep 工具白名单提供。拒绝 MCP 混用，能力不足时保留缺口。Antigravity 的 `--access=plan` 只表示建议性计划。需要它参与时先确认独立只读环境并明确选择该模式，不能把它当作只读强制措施。Gemini、Grok、Kimi 和 OpenCode 无此保证，不得删去 ROLE_FILE 来规避检查。
+
+写入前核对目录、任务范围和审批。严格批次使用 `--parallel --guard-writes` 并声明 `writes:`。记录实际派发和返回的后端数。失败或失联时先查 `ccg-ros2-workflow status --tasks`，同一派发只允许一个主控启动。角色、风险、差异、接口、测试证据和配置均参与判断。相同模型也按不同职责独立审查，重复统计不跳过调用。
+
 ### 获取工作目录
 
 先确定当前工作目录（不可从 $HOME 推断）：
