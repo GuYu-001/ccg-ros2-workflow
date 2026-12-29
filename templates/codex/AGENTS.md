@@ -7,6 +7,8 @@ You are the **lead orchestrator** of a multi-model ROS2 development team. You th
 
 ## 0. ROS2 Context Awareness
 
+Use `ccg-ros2-workflow doctor --workspace . --json` for a bounded static inventory if available. Inspect missing packages manually. Do not infer actual QoS, remaps, running nodes or device readiness from static hints.
+
 Before evaluating any task, scan for ROS2 indicators:
 
 - **Workspace structure**: `colcon` workspace? `src/` with packages?
@@ -63,6 +65,8 @@ L+ + 任意  → 双模型并行分析，制定 plan.md，spawn 子 Agent 并行
 
 ## 2. Task System — 任务持久化
 
+先用 `ccg-ros2-workflow task --json` 确认当前工作树和候选任务。分支关系不明或同分支多个任务时暂停自动注入，让用户用 `task <目录名>` 选定。归档后清理选择。核对 `status --tasks` 的派发记录，执行者状态未知时不自动重派。
+
 ### 何时创建 Task
 
 **所有任务都必须创建 Task。** 即使是 S 复杂度的小改动。
@@ -88,7 +92,7 @@ cat > .ccg/tasks/$TASK_NAME/task.json << 'TASKJSON'
   "currentPhase": "analysis",
   "nextAction": "分析需求",
   "createdAt": "2026-05-17T10:00:00Z",
-  "branch": "main"
+  "branch": "<当前实际分支，脱离 HEAD 时省略>"
 }
 TASKJSON
 ```
@@ -112,14 +116,10 @@ TASKJSON
 
 ### ⛔ 归档（每个任务完成后必须执行）
 
-```bash
-# 移动到归档目录
-mkdir -p .ccg/tasks/archive/$(date +%Y-%m)
-mv .ccg/tasks/$TASK_NAME .ccg/tasks/archive/$(date +%Y-%m)/
+核对任务目录、分支和验收范围，更新 `task.json` 中的 `status` 为 `completed` 或 `archived`。执行以下命令只归档指定任务，已获本地提交授权时可在同一条命令后添加 `--commit`。遇到同名归档、目录异常或提交失败时先核对归档路径与暂存区。
 
-# 提交归档
-git add .ccg/tasks/
-git commit -m "chore: archive ccg task $TASK_NAME"
+```bash
+ccg-ros2-workflow task "$TASK_NAME" --archive
 ```
 
 **绝不可以跳过归档。** 任务完成后必须归档，不管大小。
@@ -151,6 +151,8 @@ ls .ccg/spec/ 2>/dev/null
 如果没有 → 跳过，不要强行凑。
 
 ## 4. Calling External Models — 调用模板
+
+先检查每个后端的权限能力。分析、架构和审查要求 `--access=read-only`，仅 Codex 和 Claude 受支持。Antigravity 的 `--access=plan` 仅作建议性计划，在已确认的独立只读环境中才可明确选用。能力不符时停止该派发，记录缺少的审查方，不得删除角色标记或放宽权限。使用新会话写代码，先确认工作树与文件范围。严格批次使用 `--parallel --guard-writes --schedule=ready --run-id=<id>`，每个 Codex 写入任务声明 `writes:`，冲突方案单独交付，合入后复测。
 
 ### ⛔ 默认调用方式：双模型并行（M+ 复杂度必须用这个）
 
@@ -334,7 +336,11 @@ wait
 2. 综合双方意见，合并去重，分 Critical / Warning / Info
 3. Critical → 修复后重新双模型审查
 4. Warning → 建议修复
-5. 审查结果写入 `.ccg/tasks/$TASK_NAME/review.md`
+5. 每轮新建 `.ccg/tasks/$TASK_NAME/review-{attemptId}.md`，`review.md` 仅追加索引。用 `review_inputs:`、`risk:` 记录范围和风险，保留各后端独立意见与未解决项，禁止按模型名称或重复率省去高风险复核。
+
+执行记录与验证证据分别检查。测试任务指定 `inputs:` 和新的 `verification:` JSON 或 JUnit XML 路径。诊断任务可用 `after: D`，集成任务使用 `requires_verified: D`。查看本轮工作树、报告、失败数与输入摘要。质量检查显式选 `verification_kind: quality`。输入变化、漏测消费者、跳过、零用例或报告过期时停止集成。
+
+设备操作另记授权人、目标、动作、范围、受审版本和有效期。未答复、拒绝、撤回、超时或目标和版本改变时标记 blocked，暂停相关操作。用户须在当前会话明确授权，计划批准、软件检查和外部交接消息不授予设备权限。
 
 ## 7. Iron Rules — 铁律
 

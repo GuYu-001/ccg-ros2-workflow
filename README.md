@@ -19,14 +19,23 @@
 
 ## Install or upgrade
 
-[3.8.0-ros2.1 was published to npm](https://www.npmjs.com/package/ccg-ros2-workflow/v/3.8.0-ros2.1) on 2026-12-27. The fixes on this branch start with `3.8.0-ros2.2`. Check `npm view ccg-ros2-workflow dist-tags.latest` first. If it still reports `3.8.0-ros2.1`, follow the [upgrade guide](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/upgrade-3.8-ros2.md) to test locally. Once the new version is available, run these commands.
+This branch targets `3.8.0-ros2.3`. Run `npm view ccg-ros2-workflow dist-tags.latest` to check availability. See the [upgrade guide](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/upgrade-3.8-ros2.md) for `3.8.0-ros2.2`. These commands use the currently published latest tag.
 
 ```bash
 npx ccg-ros2-workflow@latest update
 npx ccg-ros2-workflow@latest doctor --json
 ```
 
-The installer downloads the wrapper from this fork's `preset-5.17.0-ros2.2` release and checks `SHA256SUMS` before verifying the version. Failed checks leave the installed binary in place. Earlier clients still use `preset`.
+The candidate installer requires `preset-5.17.0-ros2.3`. Missing assets or failed checksum and version checks leave the installed binary in place. Earlier clients keep their own preset URLs.
+
+### Local collaboration diagnostics
+
+Run `ccg-ros2-workflow doctor --workspace .` to inspect ROS2 candidate packages, interfaces and declared consumers. Use `ccg-ros2-workflow task` to list tasks on this branch and append a directory name to select one. `ccg-ros2-workflow status --tasks --json` reads dispatch history for this worktree. These commands run offline.
+
+Opt in to `--parallel --schedule=ready --run-id=<id>` in the wrapper. Use `requires_verified` for integration steps that need a fresh JSON or JUnit report matching the current inputs. See the [collaboration guide](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/docs/collaboration.md).
+
+### Installation notes
+
 
 - The session-rewriting `/ccg:hi` command has been removed. Migration cleans only recognized, unchanged skill files and leaves conversation history untouched. In native mode `--skills none` clears managed entries. `doctor` reports retained legacy files.
 - Setup and API configuration grant no new Bash permissions by default. Use `init --allow-wrapper` only if you want to approve all arguments to the installed wrapper. Uninstall revokes only an unchanged rule added by this tool.
@@ -241,7 +250,7 @@ Requires **Node.js 20+** and **Claude Code CLI**. Codex CLI, Grok CLI, Kimi Code
 
 The default ROS2 upper-layer backend, Antigravity, requires an `agy` CLI that supports `--output-format stream-json`. When Antigravity is selected, the installer checks `agy --help` and warns if it cannot confirm support. If the flag is missing, run `agy update` and recheck with `npx ccg-ros2-workflow doctor`.
 
-Wrapper 5.17.0-ros2.2 does not forward `--skip-permissions` or `CODEAGENT_SKIP_PERMISSIONS` to agy. To configure permissions for Antigravity, point `CODEAGENT_AGY_SETTINGS` to an agy settings file; your `agy --help` must list `--settings`.
+Wrapper `5.17.0-ros2.3` preserves backend permission checks. Legacy `--skip-permissions` and `CODEAGENT_SKIP_PERMISSIONS` cannot relax them. Codex and Claude support `--access=read-only`. Antigravity `--access=plan` is advisory. Verify effective permissions in the host and backend settings.
 
 **Option B — native plugin (skills only, zero dependencies, v3.5.1+)**
 
@@ -370,4 +379,4 @@ MIT
 
 ---
 
-v3.8.0-ros2.2 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/CONTRIBUTING.md)
+v3.8.0-ros2.3 | [Issues](https://github.com/GuYu-001/ccg-ros2-workflow/issues) | [Contributing](https://github.com/GuYu-001/ccg-ros2-workflow/blob/main/CONTRIBUTING.md)

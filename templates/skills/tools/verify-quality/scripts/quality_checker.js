@@ -18,7 +18,7 @@ const MAX_PARAMETERS = 5;
 const MIN_FUNCTION_NAME_LENGTH = 2;
 
 const EXCLUDE_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', '.tox']);
-const CODE_EXTENSIONS = new Set(['.py', '.js', '.ts', '.go', '.java', '.rs', '.c', '.cpp', '.ps1', '.psm1', '.psd1', '.cmd', '.bat']);
+const CODE_EXTENSIONS = new Set(['.py', '.js', '.ts', '.go', '.java', '.rs', '.c', '.cpp', '.h', '.hpp', '.cc', '.cxx', '.ps1', '.psm1', '.psd1', '.cmd', '.bat']);
 
 const PS_EXTENSIONS = new Set(['.ps1', '.psm1', '.psd1']);
 const BATCH_EXTENSIONS = new Set(['.cmd', '.bat']);
@@ -164,7 +164,7 @@ function analyzeGenericFile(filePath, psResult) {
   let content;
   try {
     content = fs.readFileSync(filePath, 'utf-8');
-  } catch { return { metrics, issues }; }
+  } catch (error) { return { metrics, issues: [readError(filePath, error)] }; }
 
   const lines = content.split('\n');
   metrics.lines = lines.length;
@@ -222,14 +222,7 @@ function analyzePythonFile(filePath) {
   let content;
   try {
     content = fs.readFileSync(filePath, 'utf-8');
-  } catch (e) {
-    issues.push({
-      severity: 'error', category: '文件',
-      message: `无法读取文件: ${e.message}`,
-      file_path: filePath, line_number: null, suggestion: null,
-    });
-    return { metrics, issues };
-  }
+  } catch (error) { return { metrics, issues: [readError(filePath, error)] }; }
 
   const lines = content.split('\n');
   metrics.lines = lines.length;
@@ -382,39 +375,65 @@ function analyzePythonFile(filePath) {
 
 // --- Directory scan ---
 
+function readError(file, error) {
+  return {
+    severity: 'error', category: '文件', message: '无法读取: ' + error.message,
+    file_path: file, line_number: null, suggestion: null,
+  };
+}
+
 function scanDirectory(scanPath, excludeDirs) {
   const resolved = path.resolve(scanPath);
   const exclude = excludeDirs || EXCLUDE_DIRS;
   const result = {
-    scan_path: resolved, files_scanned: 0,
+    scan_path: resolved, files_scanned: 0, files_considered: 0,
+    skipped_by_extension: Object.create(null), skipped_symlinks: 0, read_errors: 0,
     total_lines: 0, total_code_lines: 0,
     issues: [], file_metrics: [],
   };
 
   const files = [];
-  function walk(dir) {
-    let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      if (exclude.has(entry.name)) continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) { walk(full); continue; }
-      if (CODE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) files.push(full);
+  function walk(full, entry) {
+    if (entry.isSymbolicLink()) { result.skipped_symlinks++; return; }
+    if (entry.isDirectory()) {
+      let entries;
+      try { entries = fs.readdirSync(full, { withFileTypes: true }); }
+      catch (error) {
+        result.read_errors++;
+        result.issues.push(readError(full, error));
+        return;
+      }
+      for (const child of entries) {
+        if (!exclude.has(child.name)) walk(path.join(full, child.name), child);
+      }
+    } else if (entry.isFile()) {
+      result.files_considered++;
+      const ext = path.extname(full).toLowerCase() || '(none)';
+      if (CODE_EXTENSIONS.has(ext)) files.push(full);
+      else result.skipped_by_extension[ext] = (result.skipped_by_extension[ext] || 0) + 1;
     }
   }
 
-  walk(resolved);
+  try { walk(resolved, fs.lstatSync(resolved)); }
+  catch (error) {
+    result.read_errors++;
+    result.issues.push(readError(resolved, error));
+  }
   const psFiles = files.filter(f => PS_EXTENSIONS.has(path.extname(f).toLowerCase()));
   const psResults = classifyPowerShellFiles(psFiles);
 
   for (const full of files) {
     const ext = path.extname(full).toLowerCase();
-    result.files_scanned++;
     const { metrics, issues } = ext === '.py'
       ? analyzePythonFile(full)
       : analyzeGenericFile(full, psResults.get(full));
-    result.file_metrics.push(metrics);
     result.issues.push(...issues);
+    if (issues.some(issue => issue.category === '文件' && issue.severity === 'error')) {
+      result.read_errors++;
+      continue;
+    }
+    result.files_scanned++;
+    result.file_metrics.push(metrics);
     result.total_lines += metrics.lines;
     result.total_code_lines += metrics.code_lines;
   }
@@ -423,17 +442,26 @@ function scanDirectory(scanPath, excludeDirs) {
 
 // --- Reporting ---
 
-function passed(result) { return !hasFatal(result.issues); }
+function scanStatus(result) {
+  if (result.read_errors) return 'error';
+  if (hasFatal(result.issues)) return 'failed';
+  if (!result.files_scanned) return 'not_applicable';
+  if (result.skipped_symlinks || result.files_scanned < result.files_considered) return 'partial';
+  return 'passed';
+}
 
 function formatReport(result, verbose) {
   const errs = result.issues.filter(i => i.severity === 'error').length;
   const warns = result.issues.filter(i => i.severity === 'warning').length;
   const fields = {
     '扫描路径': result.scan_path,
+    '候选文件': result.files_considered,
     '扫描文件': result.files_scanned,
+    '跳过扩展名': JSON.stringify(result.skipped_by_extension),
+    '跳过符号链接': result.skipped_symlinks,
     '总行数': result.total_lines,
     '代码行数': result.total_code_lines,
-    '检查结果': passed(result) ? '✓ 通过' : '✗ 需要关注',
+    '检查结果': { passed: '✓ 通过', failed: '✗ 检查失败', error: '读取失败', not_applicable: '未检查（无适用文件）', partial: '部分覆盖' }[scanStatus(result)],
     '统计': `错误: ${errs} | 警告: ${warns}`,
   };
   let report = buildReport(
@@ -461,13 +489,23 @@ function main() {
 
   const result = scanDirectory(opts.target);
 
+  const status = scanStatus(result);
+  const incomplete = status === 'not_applicable' || status === 'partial';
+  const legacy = process.argv.includes('--report-version=1');
   if (opts.json) {
     const output = {
       scan_path: result.scan_path,
+      report_version: legacy ? 1 : 2,
+      status,
+      files_considered: result.files_considered,
+      skipped_by_extension: result.skipped_by_extension,
+      skipped_symlinks: result.skipped_symlinks,
+      read_errors: result.read_errors,
       files_scanned: result.files_scanned,
+      checked_files: legacy ? undefined : result.file_metrics.map(file => file.path).sort(),
       total_lines: result.total_lines,
       total_code_lines: result.total_code_lines,
-      passed: passed(result),
+      passed: incomplete && !legacy ? null : status === 'passed',
       error_count: result.issues.filter(i => i.severity === 'error').length,
       warning_count: result.issues.filter(i => i.severity === 'warning').length,
       issues: result.issues
@@ -477,7 +515,9 @@ function main() {
     console.log(formatReport(result, opts.verbose));
   }
 
-  process.exit(passed(result) ? 0 : 1);
+  if (status === 'error') process.exitCode = 2;
+  else if (status === 'failed') process.exitCode = 1;
+  else if (incomplete && process.argv.includes('--require-coverage')) process.exitCode = 3;
 }
 
 if (require.main === module) {

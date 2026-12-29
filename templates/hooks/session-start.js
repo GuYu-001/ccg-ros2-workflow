@@ -8,11 +8,12 @@ async function main() {
   const path = require('path');
   const fs = require('fs');
   const {
-    findProjectRoot, getActiveTask, readFileSafe,
-    detectTechStack, getGitInfo, outputHook, readHookInput
+    findProjectRoot, taskSelection, selectionHint, readFileSafe,
+    inspectWorkspace, detectTechStack, getGitInfo, outputHook, readHookInput
   } = require('./task-utils.js');
 
   await readHookInput(false);
+  if (process.env.CCG_DELEGATED === '1') return;
   const cwd = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const root = findProjectRoot(cwd);
 
@@ -21,10 +22,14 @@ async function main() {
   const sections = [];
 
   // Project info
-  const techStack = detectTechStack(root);
+  const inventory = inspectWorkspace(root, { maxEntries: 4000, includeLocations: false });
+  const techStack = detectTechStack(root, inventory);
   const git = getGitInfo(root);
   sections.push(`<project>
-Tech: ${techStack}
+Tech: ${techStack}${inventory.packages.length || inventory.truncated
+    ? '\nROS2 candidates: ' + inventory.packages.slice(0, 12).map(p => p.name).join(', ') +
+      (inventory.truncated || inventory.packages.length > 12 ? ' (partial)' : '') +
+      '\nStatic hints only. See ccg-ros2-workflow doctor --workspace . for dependencies and runtime unknowns.' : ''}
 Branch: ${git.branch}
 Dirty files: ${git.dirtyCount}
 Root: ${root}
@@ -59,7 +64,8 @@ Root: ${root}
   sections.push(`<models>${routing || 'Default (frontend=antigravity, backend=codex)'}</models>`);
 
   // Active task
-  const task = getActiveTask(root);
+  const selection = taskSelection(root);
+  const task = selection.task;
   if (task) {
     const taskLines = [
       `<active-task>`,
@@ -70,6 +76,7 @@ Root: ${root}
 
     if (task.gate) taskLines.push(`⛔ GATE: ${task.gate}`);
     taskLines.push(`Next: ${task.nextAction || 'Continue'}`);
+    taskLines.push('Selection: ' + selection.reason);
     taskLines.push(`Dir: ${task.dir}`);
 
     // Check for plan/prd
@@ -80,6 +87,8 @@ Root: ${root}
 
     taskLines.push('</active-task>');
     sections.push(taskLines.join('\n'));
+  } else if (selection.reason === 'choose') {
+    sections.push('<task-selection>' + selectionHint(selection) + '</task-selection>');
   } else {
     sections.push('<active-task>No active task. Use /ccg:go to start.</active-task>');
   }

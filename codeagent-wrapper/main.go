@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,13 +9,15 @@ import (
 	"os/exec"
 	"os/signal"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
 const (
-	version               = "5.17.0-ros2.2"
+	version               = "5.17.0-ros2.3"
 	defaultWorkdir        = "."
 	defaultTimeout        = 7200 // seconds (2 hours)
 	defaultCoverageTarget = 90.0
@@ -125,6 +128,11 @@ func run() (exitCode int) {
 	// Handle --version and --help first (no logger needed)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--access-policy":
+			if err := json.NewEncoder(os.Stdout).Encode(accessPolicy()); err != nil {
+				return 1
+			}
+			return 0
 		case "--version", "-v":
 			fmt.Printf("%s version %s\n", name, version)
 			return 0
@@ -198,6 +206,10 @@ func run() (exitCode int) {
 			var parallelModelOpts ModelOptions
 			legacyModels := legacyModelsFromEnv()
 			parallelWorkDir := ""
+			schedule := "layered"
+			runID, attempt := "", 1
+			hasAttempt := false
+			guardWrites := false
 			sawStdinMarker := false
 
 			for i := 0; i < len(args); i++ {
@@ -232,6 +244,27 @@ func run() (exitCode int) {
 					// The positional after "-" is the default workdir for tasks
 					// without a `workdir:` line.
 					parallelWorkDir = arg
+				case arg == "--guard-writes":
+					guardWrites = true
+				case strings.HasPrefix(arg, "--run-id="):
+					if runID != "" || arg == "--run-id=" {
+						fmt.Fprintln(os.Stderr, "ERROR: missing or duplicate --run-id")
+						return 1
+					}
+					runID = strings.TrimPrefix(arg, "--run-id=")
+				case strings.HasPrefix(arg, "--attempt="):
+					n, err := strconv.Atoi(strings.TrimPrefix(arg, "--attempt="))
+					if hasAttempt || err != nil || n < 1 || n > 999999 {
+						fmt.Fprintln(os.Stderr, "ERROR: invalid or duplicate --attempt")
+						return 1
+					}
+					attempt, hasAttempt = n, true
+				case strings.HasPrefix(arg, "--schedule="):
+					schedule = strings.TrimPrefix(arg, "--schedule=")
+					if schedule != "ready" && schedule != "layered" {
+						fmt.Fprintln(os.Stderr, "ERROR: --schedule accepts ready or layered")
+						return 1
+					}
 				case arg == "--full-output":
 					fullOutput = true
 				case arg == "--lite", arg == "-L":
@@ -263,7 +296,7 @@ func run() (exitCode int) {
 			}
 
 			if len(extras) > 0 {
-				fmt.Fprintln(os.Stderr, "ERROR: --parallel reads its task configuration from stdin; only --backend and --full-output are allowed.")
+				fmt.Fprintln(os.Stderr, "ERROR: --parallel reads its task configuration from stdin; unsupported arguments (see --help).")
 				fmt.Fprintln(os.Stderr, "Usage examples:")
 				fmt.Fprintf(os.Stderr, "  %s --parallel < tasks.txt\n", name)
 				fmt.Fprintf(os.Stderr, "  echo '...' | %s --parallel\n", name)
@@ -296,6 +329,12 @@ func run() (exitCode int) {
 				if strings.TrimSpace(cfg.Tasks[i].Backend) == "" {
 					cfg.Tasks[i].Backend = backendName
 				}
+				selected, err := selectBackendFn(cfg.Tasks[i].Backend)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "ERROR: task %s: %v\n", cfg.Tasks[i].ID, err)
+					return 1
+				}
+				cfg.Tasks[i].Backend = selected.Name()
 				cfg.Tasks[i].Progress = progressFlag
 				cfg.Tasks[i].WithMCP = withMCPInParallel
 				if parallelWorkDir != "" && cfg.Tasks[i].WorkDir == defaultWorkdir {
@@ -303,14 +342,23 @@ func run() (exitCode int) {
 				}
 				applyLegacyModels(&cfg.Tasks[i], legacyModels)
 				// Review detection reads ROLE_FILE, so it runs before injection.
+				access, err := resolveAccess(cfg.Tasks[i].Backend, cfg.Tasks[i].Access, isReadRole(cfg.Tasks[i].Task), cfg.Tasks[i].WithMCP)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "ERROR: task %s: %v\n", cfg.Tasks[i].ID, err)
+					return 1
+				}
+				cfg.Tasks[i].Access = access
 				applyTaskModelSelection(&cfg.Tasks[i], parallelModelOpts, isReviewTask(cfg.Tasks[i].Task))
 				// Inject ROLE_FILE content if present
 				injectedTask, err := injectRoleFile(cfg.Tasks[i].Task)
 				if err != nil {
+					if guardWrites || len(cfg.Tasks[i].ReviewInputs) > 0 {
+						fmt.Fprintf(os.Stderr, "ERROR: task %s: %v\n", cfg.Tasks[i].ID, err)
+						return 1
+					}
 					logWarn(fmt.Sprintf("Failed to inject ROLE_FILE for task %s: %v", cfg.Tasks[i].ID, err))
-				} else {
-					cfg.Tasks[i].Task = injectedTask
 				}
+				cfg.Tasks[i].Task = injectedTask
 			}
 
 			timeoutSec := resolveTimeout()
@@ -320,7 +368,54 @@ func run() (exitCode int) {
 				return 1
 			}
 
-			results := executeConcurrent(layers, timeoutSec)
+			if err := validateBatchAccess(cfg.Tasks, guardWrites); err != nil {
+				fmt.Fprintln(os.Stderr, "ERROR:", err)
+				return 1
+			}
+			var journal *runJournal
+			if runID != "" || hasAttempt {
+				journal, err = openRun(parallelWorkDir, runID, attempt, cfg.Tasks)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "ERROR:", err)
+					return 1
+				}
+				fmt.Fprintf(os.Stderr, "Run %s, attempt %d: %s\n", runID, attempt, journal.file.Name())
+				// An interrupted coordinator must leave an unfinished journal.
+				defer func() {
+					if journal.file != nil {
+						_ = journal.file.Close()
+					}
+				}()
+			}
+			if err := prepareWorktrees(cfg.Tasks); err != nil {
+				if closeErr := journal.setupFailed(cfg.Tasks); closeErr != nil {
+					fmt.Fprintln(os.Stderr, "ERROR: incomplete run journal:", closeErr)
+				}
+				fmt.Fprintln(os.Stderr, "ERROR:", err)
+				return 1
+			}
+			// The graph was checked before worktree creation. Use the resolved
+			// task directories and resource claims without rebuilding it.
+			byID := make(map[string]TaskSpec, len(cfg.Tasks))
+			for _, t := range cfg.Tasks {
+				byID[t.ID] = t
+				journal.plan(t)
+			}
+			for _, layer := range layers {
+				for i, t := range layer {
+					layer[i] = byID[t.ID]
+				}
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			results := scheduleTasks(ctx, layers, timeoutSec, resolveMaxParallelWorkers(), schedule == "ready", journal)
+			if journal != nil {
+				err := journal.close()
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "ERROR: incomplete run journal:", err)
+					return 1
+				}
+			}
 
 			// Extract structured report fields from each result
 			for i := range results {
@@ -338,9 +433,6 @@ func run() (exitCode int) {
 				// Files changed
 				results[i].FilesChanged = extractFilesChangedFromLines(lines)
 
-				// Test results
-				results[i].TestsPassed, results[i].TestsFailed = extractTestResultsFromLines(lines)
-
 				// Key output summary
 				results[i].KeyOutput = extractKeyOutputFromLines(lines, 150)
 			}
@@ -353,6 +445,8 @@ func run() (exitCode int) {
 			for _, res := range results {
 				if res.ExitCode != 0 {
 					exitCode = res.ExitCode
+				} else if res.blocked() && exitCode == 0 {
+					exitCode = 1
 				}
 			}
 
@@ -421,6 +515,7 @@ func run() (exitCode int) {
 	var taskText string
 	var piped bool
 	reviewTask := isReviewTask(cfg.Task)
+	readRole := isReadRole(cfg.Task)
 
 	if cfg.ExplicitStdin {
 		logInfo("Explicit stdin mode: reading task from stdin")
@@ -435,6 +530,7 @@ func run() (exitCode int) {
 			return 1
 		}
 		reviewTask = isReviewTask(taskText)
+		readRole = isReadRole(taskText)
 		// Inject ROLE_FILE content if present
 		taskText, err = injectRoleFile(taskText)
 		if err != nil {
@@ -450,6 +546,7 @@ func run() (exitCode int) {
 		piped = pipedTask != ""
 		if piped {
 			reviewTask = isReviewTask(pipedTask)
+			readRole = isReadRole(pipedTask)
 			// Inject ROLE_FILE content if present
 			taskText, err = injectRoleFile(pipedTask)
 			if err != nil {
@@ -473,6 +570,14 @@ func run() (exitCode int) {
 	}
 	if promptStdinPipe {
 		targetArg = ""
+	}
+	cfg.Access, err = resolveAccess(cfg.Backend, cfg.Access, readRole, cfg.WithMCP)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ERROR:", err)
+		return 1
+	}
+	if cfg.SkipPermissions {
+		fmt.Fprintln(os.Stderr, "WARNING: legacy skip-permissions setting ignored; the wrapper preserves backend approval checks")
 	}
 	applyModelSelection(cfg, reviewTask)
 	codexArgs := buildCodexArgsFn(cfg, targetArg)
@@ -522,6 +627,7 @@ func run() (exitCode int) {
 
 	taskSpec := TaskSpec{
 		Task:          taskText,
+		Access:        cfg.Access,
 		WorkDir:       cfg.WorkDir,
 		Mode:          cfg.Mode,
 		SessionID:     cfg.SessionID,
@@ -644,8 +750,22 @@ Options:
     --grok-model / --kimi-model / --opencode-model <name>
                           Legacy per-backend model flags (GROK_MODEL / KIMI_MODEL /
                           OPENCODE_MODEL env)
+    --access-policy       Print supported policies as JSON without running a backend.
+    --access <policy>     host (default), read-only (Codex/Claude),
+                          workspace-write (Codex), plan (agy, advisory).
+                          In parallel mode set access: in each task block.
     --progress            Emit compact progress lines to stderr during execution
 
+    --guard-writes        Require read-only workers or scoped Codex writers.
+    --run-id=<id>         Track a batch in this Git worktree. Use letters,
+                          digits, _ or -. Select the root via - <workdir>.
+    --attempt=<n>         Explicit next attempt after a closed run (default 1).
+    --schedule=ready      Start tasks once their direct prerequisites and
+                          exclusive resources are available (default: layered).
+    Parallel metadata: dependencies, requires_verified, after, verification,
+        inputs, writes, worktree (auto/shared/isolated), resources, access,
+        verification_kind (tests/quality), min_tests, review_inputs (reviewer
+        only), risk (low/medium/high).
     Parallel mode honours the same model flags; a task block may also set
     "model:" and "effort:" lines, which win over the flags.
 
@@ -653,7 +773,7 @@ Environment Variables:
     CODEX_TIMEOUT              1-10000 seconds (default: 7200 seconds).
                               Values above 10000 are legacy milliseconds,
                               rounded down to whole seconds.
-    CODEX_REQUIRE_APPROVAL     Require manual approval for file operations (default: false)
+    CODEX_REQUIRE_APPROVAL     Legacy setting; no automatic approval bypass is added.
     CODEX_DISABLE_SKIP_GIT_CHECK  Disable skip-git-repo-check flag (default: false)
     CODEAGENT_ASCII_MODE       Use ASCII symbols instead of Unicode (PASS/WARN/FAIL)
     CODEAGENT_LITE_MODE        Enable lite mode (true/false)

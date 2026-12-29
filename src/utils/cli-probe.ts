@@ -10,7 +10,8 @@ export function executeVersion(file: string, args: string[]): string | null {
     // Only fixed npm shim names use cmd.exe. Paths and configuration values
     // never become shell commands; native executables run directly.
     const flag = args[0]
-    if (args.length !== 1 || (flag !== '--version' && flag !== '--help')) return null
+    const wrapperPolicy = flag === '--access-policy' && /(?:^|[\\/])codeagent-wrapper(?:\.exe)?$/.test(file)
+    if (args.length !== 1 || (flag !== '--version' && flag !== '--help' && !wrapperPolicy)) return null
     const shim = process.platform === 'win32' && /^[\w-]+\.cmd$/.test(file)
     const result = spawnSync(shim ? 'cmd.exe' : file, shim ? ['/d', '/s', '/c', `${file} ${flag}`] : args, { encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL', windowsHide: true })
     if (result.error || result.status !== 0) return null

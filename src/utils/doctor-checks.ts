@@ -12,7 +12,14 @@ import { remainingLegacyEntries, retiredSnapshots } from './legacy-skills'
 import { hasLegacyWrapperPermission, legacyPermissionWarning } from './wrapper-permission'
 
 export type DoctorStatus = 'pass' | 'warn' | 'fail' | 'skip'
+interface WrapperAccess {
+  source: 'wrapper'
+  default: 'host'
+  backends: Record<string, string[]>
+}
+
 export interface DoctorCheck {
+  access?: WrapperAccess
   id: string
   label: string
   status: DoctorStatus
@@ -260,6 +267,23 @@ async function codexChecks(codexDir: string, managedAgents: boolean): Promise<Do
   ]
 }
 
+function readWrapperAccess(raw: string | null): WrapperAccess | null {
+  if (!raw || raw.length > 8192) return null
+  try {
+    const data = record(JSON.parse(raw))
+    if (data.version !== EXPECTED_BINARY_VERSION || data.default !== 'host') return null
+    const allowed = new Set(['host', 'read-only', 'workspace-write', 'plan'])
+    const backends: Record<string, string[]> = {}
+    for (const [name, entries] of Object.entries(record(data.backends))) {
+      if (!Object.hasOwn(BACKENDS, name) || !Array.isArray(entries) || !entries.includes('host')
+        || entries.some(value => !allowed.has(value))) return null
+      backends[name] = entries
+    }
+    return Object.keys(backends).length ? { source: 'wrapper', default: 'host', backends } : null
+  }
+  catch { return null }
+}
+
 async function wrapperCheck(installDir: string, platform: NodeJS.Platform, exec: NonNullable<DoctorDependencies['exec']>, standalone = false): Promise<DoctorCheck> {
   const wrapper = join(installDir, 'bin', platform === 'win32' ? 'codeagent-wrapper.exe' : 'codeagent-wrapper')
   const raw = await fs.pathExists(wrapper) ? exec(wrapper, ['--version']) : null
@@ -268,9 +292,14 @@ async function wrapperCheck(installDir: string, platform: NodeJS.Platform, exec:
     ? check('binary.wrapper', label, 'warn', 'Wrapper not installed or not runnable; M+ external model delegation is unavailable', 'Run ccg-ros2-workflow init to install the external model delegation toolchain.')
     : check('binary.wrapper', label, 'fail', 'codeagent-wrapper not found or --version failed')
   const version = parseWrapperVersion(raw)
-  return version === EXPECTED_BINARY_VERSION
-    ? check('binary.wrapper', label, 'pass', `v${version}`)
-    : check('binary.wrapper', label, 'warn', `codeagent-wrapper version: ${version ?? 'unrecognized'}; expected ${EXPECTED_BINARY_VERSION}`, 'Run ccg-ros2-workflow update.')
+  if (version !== EXPECTED_BINARY_VERSION) {
+    return check('binary.wrapper', label, 'warn', `codeagent-wrapper version ${version ?? 'unrecognized'}, expected ${EXPECTED_BINARY_VERSION}, policy unknown`, 'Run ccg-ros2-workflow update.')
+  }
+  const access = readWrapperAccess(exec(wrapper, ['--access-policy']))
+  if (!access) return check('binary.wrapper', label, 'warn', `v${version} · policy unknown`, 'Check codeagent-wrapper --access-policy before delegating.')
+  const support = Object.entries(access.backends).map(([name, modes]) => `${name} (${modes.join(', ')})`).join(' · ')
+  const detail = `v${version} · default ${access.default} · ${support} · plan is advisory. Host settings were not probed.`
+  return { ...check('binary.wrapper', label, 'pass', detail), access }
 }
 
 async function standaloneDelegationChecks(installDir: string, codexDir: string, home: string, platform: NodeJS.Platform, exec: NonNullable<DoctorDependencies['exec']>): Promise<DoctorCheck[]> {

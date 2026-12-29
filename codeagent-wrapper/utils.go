@@ -73,47 +73,48 @@ func isTerminal() bool {
 // Format: "ROLE_FILE: <path>" on a single line
 // Replaces the line with the content of the specified file
 func injectRoleFile(taskText string) (string, error) {
-	// Match "ROLE_FILE: <path>" at the beginning of a line
-	roleFilePattern := regexp.MustCompile(`(?m)^ROLE_FILE:\s*(.+)$`)
-
-	result := roleFilePattern.ReplaceAllStringFunc(taskText, func(match string) string {
-		// Extract file path
-		submatches := roleFilePattern.FindStringSubmatch(match)
-		if len(submatches) < 2 {
-			logWarn(fmt.Sprintf("Invalid ROLE_FILE format: %s", match))
+	var firstErr error
+	result := roleFileLineRe.ReplaceAllStringFunc(taskText, func(match string) string {
+		name := strings.TrimSpace(roleFileLineRe.FindStringSubmatch(match)[1])
+		content, err := readRoleFile(name)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("cannot load role file %q: %w", name, err)
+			}
 			return match
 		}
-
-		filePath := strings.TrimSpace(submatches[1])
-
-		// Expand ~ to home directory
-		if strings.HasPrefix(filePath, "~/") {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				logWarn(fmt.Sprintf("Failed to get home directory: %v", err))
-				return match
-			}
-			filePath = filepath.Join(home, filePath[2:])
-		}
-
-		// Windows-specific: Convert Git Bash paths to native Windows paths
-		// Only applies when running on Windows (isWindows() check)
-		if isWindows() {
-			filePath = normalizeWindowsPath(filePath)
-		}
-
-		// Read file content
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			logWarn(fmt.Sprintf("Failed to read ROLE_FILE '%s': %v", filePath, err))
-			return match // Keep original line if file read fails
-		}
-
-		logInfo(fmt.Sprintf("Injected ROLE_FILE: %s (%d bytes)", filePath, len(content)))
-		return string(content)
+		logInfo(fmt.Sprintf("Injected ROLE_FILE: %s (%d bytes)", name, len(content)))
+		return content
 	})
+	return result, firstErr
+}
 
-	return result, nil
+func readRoleFile(name string) (string, error) {
+	if strings.HasPrefix(name, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		name = filepath.Join(home, name[2:])
+	}
+	if isWindows() {
+		name = normalizeWindowsPath(name)
+	}
+	info, err := os.Stat(name)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("expected a regular file")
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return "", err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return "", fmt.Errorf("role file is empty")
+	}
+	return string(data), nil
 }
 
 // normalizeWindowsPath converts Git Bash-style paths to native Windows paths

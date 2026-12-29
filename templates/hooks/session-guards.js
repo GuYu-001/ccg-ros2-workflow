@@ -16,6 +16,8 @@
 //                           (empty / off / none / 0 / false = disabled)
 //   CCG_GUARD_MODE          warn (default): add a note to Claude's context
 //                           block: deny the tool call with the same reason
+//   With the ros2 guard enabled, an explicit deployment.hardwareRequest
+//   always requires an additional host confirmation or a hard stop.
 //   CCG_GUARD_MAX_COMMAND   long-command limit in characters (default 8000)
 //   CCG_GUARD_FORCE_LONG    1 = check long commands on every OS. By default
 //                           only win32, where Git Bash passes the command
@@ -141,6 +143,11 @@ function checkWrapperConcurrency(command, cfg) {
 
 // Advisory checks for direct ROS2 shell commands. These do not grant hardware
 // authorization, parse arbitrary shell programs or replace the deployment gate.
+function deviceAction(line) {
+  return /^(?:cansend\s|ros2\s+lifecycle\s+set\s+\S+\s+activate\b|ros2\s+control\s+switch_controllers\b.*\s--activate\b)/.test(line)
+    || /(?:>+\s*|\btee\s+)\/dev\/tty(?:USB|ACM|S)\d+\b/.test(line);
+}
+
 function checkRos2(command, cfg) {
   const segments = command.split(/&&|\|\||;|\n/).map(s => s.trim().replace(/^sudo\s+/, ''));
   for (const line of segments) {
@@ -150,8 +157,7 @@ function checkRos2(command, cfg) {
         return `[ros2] colcon build requests ${workers[1]} workers (limit ${cfg.maxColcon}). Use --packages-up-to and reduce --parallel-workers on constrained hosts.`;
       }
     }
-    if (/^(?:cansend\s|ros2\s+lifecycle\s+set\s+\S+\s+activate\b|ros2\s+control\s+switch_controllers\b.*\s--activate\b)/.test(line)
-      || /(?:>+\s*|\btee\s+)\/dev\/tty(?:USB|ACM|S)\d+\b/.test(line)) {
+    if (deviceAction(line)) {
       return '[ros2] Possible device write or activation. Confirm the target, independent safety review and separate explicit hardware authorization. Prefer a simulation or read-only diagnostics.';
     }
     const launch = line.match(/^ros2\s+launch\s+([\w-]+)\s+([\w.-]+)(?:\s|$)/);
@@ -265,12 +271,30 @@ function collectFindings(command, input, cfg) {
   ].filter(f => f && f.text);
 }
 
-// PreToolUse verdict: null (nothing to say) or { decision: 'warn'|'deny', reason }.
+// PreToolUse verdict: null (nothing to say) or { decision: 'warn'|'deny'|'ask', reason }.
 function evaluatePreToolUse(input, env) {
   try {
     const cfg = parseGuardConfig(env || process.env);
     const command = cfg ? bashCommand(input) : '';
     if (!command) return null;
+    if (cfg.enabled.has('ros2') && command.split(/&&|\|\||;|\n/).some(s => deviceAction(s.trim().replace(/^sudo\s+/, '')))) {
+      const utils = require('./task-utils.js');
+      const project = utils.findProjectRoot((env || process.env).CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
+      if (project) {
+        const current = utils.taskSelection(project);
+        let status = utils.hardwareDecision(current.task, command);
+        if (!current.task && current.candidates.some(t => utils.hardwareDecision(t))) status = 'blocked';
+        if (status) {
+          const denied = cfg.block || status === 'blocked';
+          return {
+            decision: denied ? 'deny' : 'ask',
+            reason: denied
+              ? '[ros2] Hardware action blocked. Check the recorded decision, input revision, scope and expiry.'
+              : '[ros2] Confirm separate hardware authorization in this session. Verify the actual target, current input revision and independent safety review.',
+          };
+        }
+      }
+    }
     const findings = collectFindings(command, input, cfg);
     if (findings.length === 0) return null;
     if (cfg.block && findings.some(f => f.guard === 'repeat-failure')) forgetFailure(command, input, cfg);

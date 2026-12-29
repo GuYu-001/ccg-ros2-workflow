@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -60,34 +61,31 @@ func TestNormalizeWindowsPath(t *testing.T) {
 }
 
 func TestInjectRoleFile_WindowsPathHandling(t *testing.T) {
-	// Skip this test on non-test builds (requires test hooks)
-	// This test validates that Windows paths work correctly in ROLE_FILE directives
-	t.Skip("Skipping integration test - requires mock filesystem setup")
-}
-
-// Helper functions for tests
-func writeTestFile(path string, content []byte) error {
-	return os.WriteFile(path, content, 0644)
-}
-
-func convertToGitBashPath(path string) string {
-	// Simple conversion for testing (assumes path starts with drive letter)
-	if len(path) >= 2 && path[1] == ':' {
-		drive := strings.ToLower(string(path[0]))
-		return "/" + drive + path[2:]
+	// Exercise the Windows normalization branch on Unix too. On a Windows
+	// runner the Git Bash drive form additionally resolves to the same file.
+	t.Setenv("OS", "Windows_NT")
+	dir := filepath.Join(t.TempDir(), "role prompts")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
 	}
-	return path
-}
-
-func contains(s, substr string) bool {
-	return len(substr) == 0 || len(s) >= len(substr) && (s == substr || len(s) > len(substr) && containsRec(s, substr))
-}
-
-func containsRec(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
+	role := filepath.Join(dir, "reviewer.md")
+	const content = "Review $1 literally."
+	if err := os.WriteFile(role, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	forward := filepath.ToSlash(role)
+	paths := []string{forward, strings.ReplaceAll(forward, "/", `\`)}
+	if len(forward) > 2 && forward[1] == ':' {
+		paths = append(paths, "/"+strings.ToLower(forward[:1])+forward[2:])
+	}
+	for _, name := range paths {
+		text := "ROLE_FILE: " + name + "\r\ncheck"
+		if !isReadRole(text) || !isReviewTask(text) {
+			t.Errorf("lost the read-only reviewer for %q", name)
+		}
+		got, err := injectRoleFile(text)
+		if err != nil || got != content+"\ncheck" {
+			t.Errorf("role injection for %q = %q, %v", name, got, err)
 		}
 	}
-	return false
 }

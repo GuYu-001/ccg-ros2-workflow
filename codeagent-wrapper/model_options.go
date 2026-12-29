@@ -44,7 +44,7 @@ var backendEfforts = map[string][]string{
 
 var opencodeVariantRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-var roleFileLineRe = regexp.MustCompile(`(?m)^ROLE_FILE:\s*(.+)$`)
+var roleFileLineRe = regexp.MustCompile(`(?m)^ROLE_FILE:[ \t]*([^\r\n]*)\r?$`)
 
 func canonicalBackendName(name string) string {
 	key := strings.ToLower(strings.TrimSpace(name))

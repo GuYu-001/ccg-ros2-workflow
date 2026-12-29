@@ -2,7 +2,7 @@
 
 > [根目录](../CLAUDE.md) > **skills-v2**
 
-**Last Updated**: 2026-12-28 (v3.8.0-ros2.2)
+**Last Updated**: 2026-12-29 (v3.8.0-ros2.3)
 
 > ⚠ 本文档主体仍停留在 v2.1.16 架构描述（v3.0 引擎重构后未全量同步）。下方变更记录保留 v3.x 修复轨迹，完整历史见 [CHANGELOG.md](./CHANGELOG.md)。
 
@@ -11,6 +11,10 @@
 ## 变更记录 (Changelog)
 
 > 完整变更历史请查看 [CHANGELOG.md](./CHANGELOG.md)
+
+### 2026-12-29 (v3.8.0-ros2.3，候选)
+
+`5.17.0-ros2.3` 保留宿主审批。按[协作指南](./docs/collaboration.md)声明写入范围、独立验证与派发记录。`doctor --workspace .`、`task`、`status --tasks` 均可离线使用。
 
 ### 2026-12-28 (v3.8.0-ros2.2，待发布)
 
@@ -383,7 +387,7 @@
 |--------|------|------|
 | TypeScript CLI 源码 | [src/CLAUDE.md](./src/CLAUDE.md) | CLI 主入口、命令实现、安装器、i18n、工具链 |
 | 模板文件 | [templates/CLAUDE.md](./templates/CLAUDE.md) | 斜杠命令、提示词、子智能体、技能、规则模板 |
-| codeagent-wrapper | [codeagent-wrapper/CLAUDE.md](./codeagent-wrapper/CLAUDE.md) | Go 二进制包装器，多模型调用桥接，v5.17.0-ros2.2 |
+| codeagent-wrapper | [codeagent-wrapper/CLAUDE.md](./codeagent-wrapper/CLAUDE.md) | Go 二进制包装器，多模型调用桥接，v5.17.0-ros2.3 |
 
 ---
 
@@ -412,7 +416,7 @@ npx ccg-ros2-workflow
 ### codeagent-wrapper 入口
 
 - **主入口**：`codeagent-wrapper/main.go`
-- **当前版本**：v5.17.0-ros2.2
+- **当前版本**：v5.17.0-ros2.3
 - **Antigravity 权限**：`--skip-permissions` 和 `CODEAGENT_SKIP_PERMISSIONS` 暂不传给 agy。用 `CODEAGENT_AGY_SETTINGS` 指向 agy 设置文件（`agy --help` 须列出 `--settings`）。
 - **调用语法**：
   ```bash
@@ -710,7 +714,7 @@ graph TD
     Init --> Agents["~/.claude/agents/ccg/<br/>7 个子智能体"]
     Init --> Skills["~/.claude/skills/ccg/<br/>技能和领域资料"]
     Init --> Prompts["~/.claude/.ccg/prompts/<br/>19 个专家提示词"]
-    Init --> Binary["~/.claude/bin/<br/>codeagent-wrapper v5.17.0-ros2.2"]
+    Init --> Binary["~/.claude/bin/<br/>codeagent-wrapper v5.17.0-ros2.3"]
     Init --> MCP["~/.claude.json<br/>MCP 配置（可选）"]
 
     User2["Claude Code 用户"] --> SlashCmd["/ccg:workflow<br/>/ccg:frontend<br/>..."]

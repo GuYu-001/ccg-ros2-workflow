@@ -154,6 +154,11 @@ describe('npm tarball does not ship red-team notes', () => {
     const packed: string[] = JSON.parse(out)[0].files.map((f: { path: string }) => f.path)
     expect(packed.filter(p => /override-refusal|refusal_rewriter|\/hi\.md$/.test(p))).toEqual([])
     expect(fs.existsSync(join(SKILLS_DIR, 'tools/override-refusal'))).toBe(false)
+    for (const scope of ['hooks', 'skills']) {
+      const boundary = `templates/${scope}/package.json`
+      expect(packed).toContain(boundary)
+      expect(fs.readJsonSync(join(ROOT, boundary)).type).toBe('commonjs')
+    }
     const docs = packed.filter(p => p.startsWith('templates/skills/domains/') && p.endsWith('.md'))
     expect(docs).toHaveLength(43)
     expect(new Set(docs.map(path => path.split('/')[3])).size).toBe(14)

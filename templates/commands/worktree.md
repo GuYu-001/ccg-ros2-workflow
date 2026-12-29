@@ -61,7 +61,7 @@ parent-directory/
 1. 验证 Git 仓库
 2. 计算路径：`../.ccg/项目名/<path>`
 3. 创建 worktree
-4. 自动复制环境文件（`.env` 等）
+4. 保持工作树干净，不复制 `.env`、凭据、设备配置或被忽略的目录。仅在明确授权后提供列出的必要配置。
 5. 可选：用 IDE 打开
 
 ### Migrate - 迁移内容
@@ -104,9 +104,7 @@ parent-directory/
 
 ```
 ✅ Worktree created at ../.ccg/项目名/feature-ui
-✅ 已复制 .env
-✅ 已复制 .env.local
-📋 已从 .gitignore 复制 2 个环境文件
+📋 未复制环境文件或凭据
 🖥️ 是否在 IDE 中打开？[y/n]: y
 🚀 正在用 VS Code 打开...
 ```
@@ -117,7 +115,7 @@ parent-directory/
 
 1. **智能默认** – 未指定分支时使用路径名
 2. **IDE 集成** – 自动检测 VS Code / Cursor / WebStorm
-3. **环境文件** – 自动复制 `.gitignore` 中的 `.env` 文件
+3. **环境文件** – 默认不迁移 `.env`。工作树共享 Git 对象，仍需宿主限制文件和设备访问。
 4. **路径安全** – 始终使用绝对路径防止嵌套问题
 5. **分支保护** – 验证分支未被其他地方使用
 

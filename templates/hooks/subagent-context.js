@@ -140,8 +140,8 @@ async function main() {
   const toolInput = parsed && typeof parsed === 'object' ? (parsed.tool_input || parsed.input || parsed) : {};
 
   const verdict = guardVerdict(parsed);
-  if (verdict && verdict.decision === 'deny') {
-    utils.outputHook('PreToolUse', null, { permissionDecision: 'deny', permissionDecisionReason: verdict.reason });
+  if (verdict && ['deny', 'ask'].includes(verdict.decision)) {
+    utils.outputHook('PreToolUse', null, { permissionDecision: verdict.decision, permissionDecisionReason: verdict.reason });
     return;
   }
   const warning = verdict ? verdict.reason : null;

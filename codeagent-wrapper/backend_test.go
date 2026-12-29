@@ -12,19 +12,19 @@ import (
 func TestClaudeBuildArgs_ModesAndPermissions(t *testing.T) {
 	backend := ClaudeBackend{}
 
-	t.Run("new mode always bypasses permissions (autonomous orchestration)", func(t *testing.T) {
+	t.Run("new mode respects backend permissions", func(t *testing.T) {
 		cfg := &Config{Mode: "new", WorkDir: "/repo"}
 		got := backend.BuildArgs(cfg, "todo")
-		want := []string{"-p", "--dangerously-skip-permissions", "--setting-sources", "", "--output-format", "stream-json", "--verbose", "todo"}
+		want := []string{"-p", "--disable-slash-commands", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "todo"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 	})
 
-	t.Run("new mode can opt-in skip-permissions", func(t *testing.T) {
+	t.Run("legacy skip flags cannot bypass Claude approval", func(t *testing.T) {
 		cfg := &Config{Mode: "new", SkipPermissions: true}
 		got := backend.BuildArgs(cfg, "-")
-		want := []string{"-p", "--dangerously-skip-permissions", "--setting-sources", "", "--output-format", "stream-json", "--verbose", "-"}
+		want := []string{"-p", "--disable-slash-commands", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "-"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -33,7 +33,7 @@ func TestClaudeBuildArgs_ModesAndPermissions(t *testing.T) {
 	t.Run("resume mode includes session id", func(t *testing.T) {
 		cfg := &Config{Mode: "resume", SessionID: "sid-123", WorkDir: "/ignored"}
 		got := backend.BuildArgs(cfg, "resume-task")
-		want := []string{"-p", "--dangerously-skip-permissions", "--setting-sources", "", "-r", "sid-123", "--output-format", "stream-json", "--verbose", "resume-task"}
+		want := []string{"-p", "--disable-slash-commands", "--strict-mcp-config", "-r", "sid-123", "--output-format", "stream-json", "--verbose", "resume-task"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -42,16 +42,16 @@ func TestClaudeBuildArgs_ModesAndPermissions(t *testing.T) {
 	t.Run("resume mode without session still returns base flags", func(t *testing.T) {
 		cfg := &Config{Mode: "resume", WorkDir: "/ignored"}
 		got := backend.BuildArgs(cfg, "follow-up")
-		want := []string{"-p", "--dangerously-skip-permissions", "--setting-sources", "", "--output-format", "stream-json", "--verbose", "follow-up"}
+		want := []string{"-p", "--disable-slash-commands", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "follow-up"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 	})
 
-	t.Run("resume mode can opt-in skip permissions", func(t *testing.T) {
+	t.Run("resume mode preserves approval despite old skip flag", func(t *testing.T) {
 		cfg := &Config{Mode: "resume", SessionID: "sid-123", SkipPermissions: true}
 		got := backend.BuildArgs(cfg, "resume-task")
-		want := []string{"-p", "--dangerously-skip-permissions", "--setting-sources", "", "-r", "sid-123", "--output-format", "stream-json", "--verbose", "resume-task"}
+		want := []string{"-p", "--disable-slash-commands", "--strict-mcp-config", "-r", "sid-123", "--output-format", "stream-json", "--verbose", "resume-task"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -69,7 +69,7 @@ func TestClaudeBuildArgs_GeminiAndCodexModes(t *testing.T) {
 		backend := GeminiBackend{}
 		cfg := &Config{Mode: "new", WorkDir: "/workspace"}
 		got := backend.BuildArgs(cfg, "task")
-		want := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace", "-p", "task"}
+		want := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace", "-p", "task"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -79,7 +79,7 @@ func TestClaudeBuildArgs_GeminiAndCodexModes(t *testing.T) {
 		backend := GeminiBackend{}
 		cfg := &Config{Mode: "new"}
 		got := backend.BuildArgs(cfg, "task")
-		want := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "-p", "task"}
+		want := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "-p", "task"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -89,7 +89,7 @@ func TestClaudeBuildArgs_GeminiAndCodexModes(t *testing.T) {
 		backend := GeminiBackend{}
 		cfg := &Config{Mode: "resume", SessionID: "sid-999", WorkDir: "/workspace"}
 		got := backend.BuildArgs(cfg, "resume")
-		want := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "-r", "sid-999", "-p", "resume"}
+		want := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "-r", "sid-999", "-p", "resume"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -99,7 +99,7 @@ func TestClaudeBuildArgs_GeminiAndCodexModes(t *testing.T) {
 		backend := GeminiBackend{}
 		cfg := &Config{Mode: "resume"}
 		got := backend.BuildArgs(cfg, "resume")
-		want := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "-p", "resume"}
+		want := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "-p", "resume"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -112,13 +112,13 @@ func TestClaudeBuildArgs_GeminiAndCodexModes(t *testing.T) {
 		}
 	})
 
-	t.Run("codex build args includes bypass by default (CODEX_REQUIRE_APPROVAL unset)", func(t *testing.T) {
+	t.Run("codex build args retains approval by default (CODEX_REQUIRE_APPROVAL unset)", func(t *testing.T) {
 		t.Setenv("CODEX_REQUIRE_APPROVAL", "")
 
 		backend := CodexBackend{}
 		cfg := &Config{Mode: "new", WorkDir: "/tmp"}
 		got := backend.BuildArgs(cfg, "task")
-		want := []string{"e", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-c", "mcp_servers={}", "-C", "/tmp", "--json", "task"}
+		want := []string{"e", "--skip-git-repo-check", "-c", "mcp_servers={}", "-C", "/tmp", "--json", "task"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -140,7 +140,7 @@ func TestClaudeBuildArgs_GeminiAndCodexModes(t *testing.T) {
 		backend := CodexBackend{}
 		cfg := &Config{Mode: "new", WorkDir: "/tmp", Progress: true}
 		got := backend.BuildArgs(cfg, "task")
-		want := []string{"e", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-c", "mcp_servers={}", "-C", "/tmp", "--json", "task"}
+		want := []string{"e", "--skip-git-repo-check", "-c", "mcp_servers={}", "-C", "/tmp", "--json", "task"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
@@ -156,7 +156,7 @@ func TestGeminiBuildArgs_NeverReceivesDashAsPrompt(t *testing.T) {
 
 	// When called with actual task text (geminiDirect path in executor)
 	got := backend.BuildArgs(cfg, "Analyze the authentication module")
-	want := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace", "-p", "Analyze the authentication module"}
+	want := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace", "-p", "Analyze the authentication module"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -186,7 +186,7 @@ func TestGeminiBuildArgs_OmitsPFlagWhenTargetEmpty(t *testing.T) {
 		}
 	}
 	// Should still contain other flags
-	want := []string{"-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace"}
+	want := []string{"-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -202,7 +202,7 @@ func TestGeminiBuildArgs_WithModel_OmitsPFlagWhenTargetEmpty(t *testing.T) {
 			t.Fatalf("expected no -p flag when targetArg is empty, but found -p at index %d: %v", i, got)
 		}
 	}
-	want := []string{"-m", "gemini-3.1-pro-preview", "-o", "stream-json", "-y", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace"}
+	want := []string{"-m", "gemini-3.1-pro-preview", "-o", "stream-json", "--allowed-mcp-server-names", "__ccg_none__", "--include-directories", "/workspace"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -295,8 +295,8 @@ func TestGrokBuildArgs_NewMode(t *testing.T) {
 	args := buildGrokArgs(cfg, "do the task")
 
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--always-approve") {
-		t.Fatalf("args missing --always-approve: %v", args)
+	if strings.Contains(joined, "--always-approve") {
+		t.Fatalf("unexpected --always-approve: %v", args)
 	}
 	if !strings.Contains(joined, "--output-format streaming-json") {
 		t.Fatalf("args missing streaming-json output format: %v", args)

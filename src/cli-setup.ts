@@ -8,6 +8,7 @@ import { version } from '../package.json'
 import { homedir } from 'node:os'
 import { join } from 'pathe'
 import { configMcp } from './commands/config-mcp'
+import { taskCommand, taskStatus, workspaceCommand } from './commands/collaboration'
 import { doctor, status } from './commands/doctor'
 import { diagnoseMcp, fixMcp } from './commands/diagnose-mcp'
 import { init } from './commands/init'
@@ -32,10 +33,11 @@ function customizeHelp(sections: any[]): any[] {
       `  ${ansis.cyan('ccg-ros2-workflow config mcp')}   ${i18n.t('cli:help.commandDescriptions.configMcp')}`,
       `  ${ansis.cyan('ccg-ros2-workflow diagnose-mcp')} ${i18n.t('cli:help.commandDescriptions.diagnoseMcp')}`,
       `  ${ansis.cyan('ccg-ros2-workflow fix-mcp')}      ${i18n.t('cli:help.commandDescriptions.fixMcp')}`,
-      `  ${ansis.cyan('ccg-ros2-workflow doctor')}       Check installation health`,
+      `  ${ansis.cyan('ccg-ros2-workflow doctor')}       Check installation health or inspect --workspace <path>`,
+      `  ${ansis.cyan('ccg-ros2-workflow task')}         Show or select a task in this worktree`,
       `  ${ansis.cyan('ccg-ros2-workflow backup')}       ${i18n.t('cli:help.commandDescriptions.backup')}`,
       `  ${ansis.cyan('ccg-ros2-workflow update')}       ${i18n.t('menu:options.update')}`,
-      `  ${ansis.cyan('ccg-ros2-workflow status')}       Show installation overview`,
+      `  ${ansis.cyan('ccg-ros2-workflow status')}       Show installation or --tasks for offline progress`,
       `  ${ansis.cyan('ccg-ros2-workflow codex-mode')}   Install/uninstall Codex-Led mode`,
       `  ${ansis.cyan('ccg-ros2-workflow uninstall')}    Uninstall CCG (non-interactive)`,
       '',
@@ -180,12 +182,32 @@ export async function setupCommands(cli: CAC): Promise<void> {
   cli
     .command('doctor', 'Check CCG installation health')
     .option('--json', 'Print machine-readable diagnostic report')
-    .action(async (options) => { await doctor(options) })
+    .option('--workspace <path>', 'Inspect local ROS2 packages and declared consumers offline')
+    .action(async (options) => {
+      if (options.workspace !== undefined) return workspaceCommand(options.workspace, options.json)
+      await doctor(options)
+    })
+
+  cli
+    .command('task [directory]', 'List or select a task by directory name in this Git worktree')
+    .option('--json', 'Print machine-readable task candidates')
+    .option('--clear', 'Clear the worktree-local selection')
+    .option('--archive', 'Move the specified finished task into the monthly archive')
+    .option('--commit', 'With --archive, commit only that task in the local Git repository')
+    .action(taskCommand)
 
   // Status: show current installation overview
   cli
     .command('status', 'Show CCG installation status')
-    .action(async () => { await status() })
+    .option('--tasks', 'Read local task state and recent dispatch attempts offline')
+    .option('--json', 'Print --tasks output as JSON')
+    .option('--run-id <id>', 'Select a worktree-local run with --tasks')
+    .option('--handoff <file>', 'Compare a local handoff with --tasks --run-id')
+    .action(async (options) => {
+      if (options.tasks) return taskStatus(options)
+      if (options.json || options.runId || options.handoff) throw new Error('Use status --tasks to inspect local runs.')
+      await status()
+    })
 
   // Codex mode: non-interactive install/uninstall
   cli

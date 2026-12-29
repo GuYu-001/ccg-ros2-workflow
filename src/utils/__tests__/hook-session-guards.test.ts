@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -293,4 +294,57 @@ describe('ROS2 opt-in checks', () => {
     expect(pre('ros2 lifecycle get driver && ros2 control list_controllers', env)).toBe('')
     expect(pre('echo ros2 lifecycle set driver activate', env)).toBe('')
   })
+})
+
+describe('worktree-specific hardware decision veto', () => {
+  const command = 'ros2 lifecycle set driver activate'
+  const env = { CCG_GUARDS: 'ros2' }
+  const request = {
+    target: 'test-driver', action: 'activate', inputRevision: 'ab'.repeat(32),
+    commandSha256: createHash('sha256').update(command).digest('hex'),
+  }
+  const evidence = { ...request, decision: 'approved', by: 'operator', expiresAt: '2099-01-01T00:00:00Z' }
+  async function write(hardwareAuthorization: unknown) {
+    const dir = join(proj, '.ccg/tasks/robot')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'task.json'), JSON.stringify({
+      id: 'robot', status: 'in_progress', deployment: { hardwareRequest: request, hardwareAuthorization },
+    }))
+  }
+  it.each([
+    ['no answer', undefined],
+    ['denied', { ...evidence, decision: 'denied' }],
+    ['withdrawn', { ...evidence, decision: 'withdrawn' }],
+    ['other device', { ...evidence, target: 'other' }],
+    ['changed command', { ...evidence, commandSha256: '0'.repeat(64) }],
+    ['changed action', { ...evidence, action: 'different' }],
+    ['expired', { ...evidence, expiresAt: '2021-01-01T00:00:00Z' }],
+    ['stale scope', { ...evidence, inputRevision: '00'.repeat(32) }],
+    ['unknown approver', { ...evidence, by: '' }],
+  ])('blocks a recorded %s for a recognized action, with no real command execution', async (_, reply) => {
+    await write(reply)
+    const verdict = parse(pre(command, env))
+    expect(verdict.permissionDecision).toBe('deny')
+    expect(JSON.stringify(verdict)).not.toContain('test-driver')
+    expect(pre('ros2 lifecycle get driver', env)).toBe('')
+  })
+  it('can only ask the host to confirm, never auto-grant based on repository data', async () => {
+    await write(evidence)
+    expect(parse(pre(command, env)).permissionDecision).toBe('ask')
+    expect(parse(pre(command + ' && echo more', env)).permissionDecision).toBe('deny')
+    expect(parse(pre(command, { ...env, CCG_GUARD_MODE: 'block' })).permissionDecision).toBe('deny')
+  })
+})
+
+it('does not recursively orchestrate delegated sessions, but keeps tool guards active', async () => {
+  const env = { CCG_DELEGATED: '1', CCG_GUARDS: 'ros2', CCG_GUARD_MODE: 'block' }
+  for (const script of ['session-start.js', 'workflow-state.js', 'skill-router.js']) {
+    const dir = join(proj, '.ccg/tasks/active')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'task.json'), JSON.stringify({ id: 'active', status: 'in_progress' }))
+    const template = await readFile(join(PACKAGE_ROOT, 'templates/hooks', script), 'utf8')
+    await writeFile(join(hookDir, script), injectHookConfig(template, {}, root))
+    expect(run(script, { prompt: '双模型审查' }, env)).toBe('')
+  }
+  expect(parse(pre('ros2 lifecycle set driver activate', env)).permissionDecision).toBe('deny')
 })

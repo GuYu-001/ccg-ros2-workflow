@@ -40,7 +40,7 @@ async function checkPackage(mode) {
   assert.equal(pack.filename, name + '-' + version + '.tgz')
   assert.equal(hash(await readFile(join(dir, pack.filename))), pack.integrity)
   const paths = new Set(pack.files.map(f => f.path))
-  for (const file of ['bin/ccg.mjs', 'dist/cli.mjs', 'README.md', 'README.zh-CN.md', 'templates/skills/tools/verify-security/SKILL.md']) {
+  for (const file of ['bin/ccg.mjs', 'dist/cli.mjs', 'templates/skills/package.json', 'templates/hooks/package.json', 'templates/hooks/task-utils.js', 'templates/skills/tools/verify-quality/scripts/quality_checker.js', 'README.md', 'README.zh-CN.md', 'templates/skills/tools/verify-security/SKILL.md']) {
     assert.ok(paths.has(file), 'Package missing ' + file)
   }
   for (const file of paths) {
