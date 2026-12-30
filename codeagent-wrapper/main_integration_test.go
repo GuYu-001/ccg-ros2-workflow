@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -206,13 +207,50 @@ func findResultByID(t *testing.T, payload integrationOutput, id string) TaskResu
 	return TaskResult{}
 }
 
-func TestRunParallelEndToEnd_OrderAndConcurrency(t *testing.T) {
-	defer resetTestHooks()
-	origRun := runCodexTaskFn
+// Each worker stays in the callback until every distinct peer has entered.
+// The timeout only breaks a deadlock, never measures scheduler speed.
+func newOverlapBarrier(t *testing.T, want int) func(string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	var mu sync.Mutex
+	entered := make(map[string]bool, want)
+	ready := make(chan struct{})
 	t.Cleanup(func() {
-		runCodexTaskFn = origRun
+		cancel()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(entered) != want {
+			t.Errorf("got %d distinct workers, want %d", len(entered), want)
+		}
+	})
+	return func(id string) {
+		mu.Lock()
+		if entered[id] {
+			mu.Unlock()
+			t.Errorf("task %s entered twice", id)
+			return
+		}
+		entered[id] = true
+		if len(entered) == want {
+			close(ready)
+		}
+		mu.Unlock()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Errorf("task %s did not overlap with all %d workers", id, want)
+		}
+	}
+}
+
+func TestRunParallelEndToEnd_OrderAndConcurrency(t *testing.T) {
+	args := os.Args
+	t.Cleanup(func() {
+		os.Args = args
 		resetTestHooks()
 	})
+	setTempDirEnv(t, t.TempDir())
+	t.Setenv("CODEAGENT_MAX_PARALLEL_WORKERS", "3")
 
 	input := `---TASK---
 id: A
@@ -239,37 +277,28 @@ task-e`
 	stdinReader = bytes.NewReader([]byte(input))
 	os.Args = []string{"codeagent-wrapper", "--parallel"}
 
-	var mu sync.Mutex
-	starts := make(map[string]time.Time)
-	ends := make(map[string]time.Time)
-	var running int64
-	var maxParallel int64
-
-	runCodexTaskFn = func(task TaskSpec, timeout int) TaskResult {
-		start := time.Now()
-		mu.Lock()
-		starts[task.ID] = start
-		mu.Unlock()
-
-		cur := atomic.AddInt64(&running, 1)
-		for {
-			prev := atomic.LoadInt64(&maxParallel)
-			if cur <= prev {
-				break
+	overlap := newOverlapBarrier(t, 2)
+	var aDone, bDone, cDone atomic.Bool
+	runCodexTaskFn = func(task TaskSpec, _ int) TaskResult {
+		switch task.ID {
+		case "A":
+			defer aDone.Store(true)
+		case "B":
+			if !aDone.Load() {
+				t.Error("B started before A finished")
 			}
-			if atomic.CompareAndSwapInt64(&maxParallel, prev, cur) {
-				break
+			defer bDone.Store(true)
+		case "C":
+			if !bDone.Load() {
+				t.Error("C started before B finished")
 			}
+			defer cDone.Store(true)
+		case "D", "E":
+			overlap(task.ID)
+		default:
+			t.Errorf("unexpected task %q", task.ID)
 		}
-
-		time.Sleep(40 * time.Millisecond)
-
-		mu.Lock()
-		ends[task.ID] = time.Now()
-		mu.Unlock()
-
-		atomic.AddInt64(&running, -1)
-		return TaskResult{TaskID: task.ID, ExitCode: 0, Message: task.Task}
+		return TaskResult{TaskID: task.ID, Message: task.Task}
 	}
 
 	var exitCode int
@@ -281,39 +310,12 @@ task-e`
 		t.Fatalf("run() exit = %d, want 0", exitCode)
 	}
 
+	if !aDone.Load() || !bDone.Load() || !cDone.Load() {
+		t.Error("A -> B -> C did not complete")
+	}
 	payload := parseIntegrationOutput(t, output)
 	if payload.Summary.Failed != 0 || payload.Summary.Total != 5 || payload.Summary.Success != 5 {
 		t.Fatalf("unexpected summary: %+v", payload.Summary)
-	}
-
-	aEnd := ends["A"]
-	bStart := starts["B"]
-	cStart := starts["C"]
-	bEnd := ends["B"]
-	if aEnd.IsZero() || bStart.IsZero() || bEnd.IsZero() || cStart.IsZero() {
-		t.Fatalf("missing timestamps, starts=%v ends=%v", starts, ends)
-	}
-	if !aEnd.Before(bStart) && !aEnd.Equal(bStart) {
-		t.Fatalf("B should start after A ends: A_end=%v B_start=%v", aEnd, bStart)
-	}
-	if !bEnd.Before(cStart) && !bEnd.Equal(cStart) {
-		t.Fatalf("C should start after B ends: B_end=%v C_start=%v", bEnd, cStart)
-	}
-
-	dStart := starts["D"]
-	eStart := starts["E"]
-	if dStart.IsZero() || eStart.IsZero() {
-		t.Fatalf("missing D/E start times: %v", starts)
-	}
-	delta := dStart.Sub(eStart)
-	if delta < 0 {
-		delta = -delta
-	}
-	if delta > 25*time.Millisecond {
-		t.Fatalf("D and E should run in parallel, delta=%v", delta)
-	}
-	if maxParallel < 2 {
-		t.Fatalf("expected at least 2 concurrent tasks, got %d", maxParallel)
 	}
 }
 
@@ -689,40 +691,65 @@ slow`
 	}
 }
 
-func TestRunConcurrentSpeedupBenchmark(t *testing.T) {
-	defer resetTestHooks()
-	origRun := runCodexTaskFn
-	t.Cleanup(func() {
-		runCodexTaskFn = origRun
-		resetTestHooks()
-	})
+func independentTasks(n int) [][]TaskSpec {
+	tasks := make([]TaskSpec, n)
+	for i := range tasks {
+		tasks[i] = TaskSpec{ID: fmt.Sprintf("task-%d", i)}
+	}
+	return [][]TaskSpec{tasks}
+}
 
-	runCodexTaskFn = func(task TaskSpec, timeout int) TaskResult {
+func TestRunConcurrentFanout(t *testing.T) {
+	setTempDirEnv(t, t.TempDir())
+	t.Setenv("CODEAGENT_MAX_PARALLEL_WORKERS", "0")
+	orig := runCodexTaskFn
+	defer func() { runCodexTaskFn = orig }()
+
+	const workers = 10
+	overlap := newOverlapBarrier(t, workers)
+	runCodexTaskFn = func(task TaskSpec, _ int) TaskResult {
+		overlap(task.ID)
+		return TaskResult{TaskID: task.ID}
+	}
+	requireWorkerResults(t, executeConcurrent(independentTasks(workers), 5), workers)
+}
+
+func requireWorkerResults(t testing.TB, results []TaskResult, want int) {
+	t.Helper()
+	if len(results) != want {
+		t.Fatalf("got %d results, want %d", len(results), want)
+	}
+	for _, r := range results {
+		if r.blocked() {
+			t.Fatalf("task %s failed: %+v", r.TaskID, r)
+		}
+	}
+}
+
+// Measure both modes through the same executor, including per-task logging.
+// Keep the wall-clock comparison out of CI pass/fail decisions.
+func BenchmarkRunConcurrentSpeedup(b *testing.B) {
+	orig := runCodexTaskFn
+	defer func() { runCodexTaskFn = orig }()
+	runCodexTaskFn = func(task TaskSpec, _ int) TaskResult {
 		time.Sleep(50 * time.Millisecond)
 		return TaskResult{TaskID: task.ID}
 	}
 
-	tasks := make([]TaskSpec, 10)
-	for i := range tasks {
-		tasks[i] = TaskSpec{ID: fmt.Sprintf("task-%d", i)}
+	layers := independentTasks(10)
+	for _, workers := range []string{"1", "10"} {
+		b.Run("workers="+workers, func(b *testing.B) {
+			dir := b.TempDir()
+			b.Setenv("TMPDIR", dir)
+			b.Setenv("TMP", dir)
+			b.Setenv("TEMP", dir)
+			b.Setenv("CODEAGENT_MAX_PARALLEL_WORKERS", workers)
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				requireWorkerResults(b, executeConcurrent(layers, 5), len(layers[0]))
+			}
+		})
 	}
-	layers := [][]TaskSpec{tasks}
-
-	serialStart := time.Now()
-	for _, task := range tasks {
-		_ = runCodexTaskFn(task, 5)
-	}
-	serialElapsed := time.Since(serialStart)
-
-	concurrentStart := time.Now()
-	_ = executeConcurrent(layers, 5)
-	concurrentElapsed := time.Since(concurrentStart)
-
-	if concurrentElapsed >= serialElapsed/3 {
-		t.Fatalf("expected concurrent time <33%% of serial, serial=%v concurrent=%v", serialElapsed, concurrentElapsed)
-	}
-	ratio := float64(concurrentElapsed) / float64(serialElapsed)
-	t.Logf("speedup ratio (concurrent/serial)=%.3f", ratio)
 }
 
 func TestRunStartupCleanupRemovesOrphansEndToEnd(t *testing.T) {
